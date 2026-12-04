@@ -1,4 +1,4 @@
-package com.islandlab;
+package com.ufop;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -9,14 +9,14 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 
 /**
- * 只读配置出口：SystemUI 进程通过 content://com.islandlab.cfg/hide 读取开关。
+ * 只读配置出口：SystemUI 进程通过 content://com.ufop.cfg/hide 读取开关。
  * 走 ContentProvider 是因为模块 App 与系统界面不同 uid，
  * Settings.Global 在系统界面进程里的读取在某些版本上并不可靠。
  */
 public class CfgProvider extends ContentProvider {
 
-    public static final String AUTHORITY = "com.islandlab.cfg";
-    public static final String PREFS = "islandlab";
+    public static final String AUTHORITY = "com.ufop.cfg";
+    public static final String PREFS = "ufop";
     public static final String KEY = "hide_ears";
 
     public static boolean read(Context ctx, boolean def) {
@@ -73,7 +73,7 @@ public class CfgProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return "vnd.android.cursor.item/vnd.islandlab.cfg";
+        return "vnd.android.cursor.item/vnd.ufop.cfg";
     }
 
     @Override

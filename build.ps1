@@ -46,7 +46,7 @@ $classes = Join-Path $out 'classes'
 $dexDir = Join-Path $out 'dex'
 $unsigned = Join-Path $out 'unsigned.apk'
 $aligned = Join-Path $out 'aligned.apk'
-$finalApk = Join-Path $root 'IslandLab.apk'
+$finalApk = Join-Path $root 'uf-op.apk'
 $keystore = Join-Path $root 'debug.keystore'
 
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue

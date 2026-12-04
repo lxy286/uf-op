@@ -1,4 +1,4 @@
-package com.islandlab;
+package com.ufop;
 
 import android.app.Application;
 import android.content.BroadcastReceiver;
@@ -27,7 +27,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  */
 public class MainHook implements IXposedHookLoadPackage {
 
-    private static final String TAG = "IslandLab";
+    private static final String TAG = "ufop";
     private static final String SYSTEMUI = "com.android.systemui";
     private static final String HOST = "com.oplus.systemui.plugins.seedling.capsule";
 
@@ -46,7 +46,7 @@ public class MainHook implements IXposedHookLoadPackage {
         }
         hookAppContext();
         hookDraw();
-        XposedBridge.log(TAG + " 1.14.1 loaded");
+        XposedBridge.log(TAG + " 1.15.0 loaded");
     }
 
     private static void hookAppContext() {

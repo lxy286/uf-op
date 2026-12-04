@@ -1,4 +1,4 @@
-package com.islandlab;
+package com.ufop;
 
 import android.animation.ValueAnimator;
 import android.content.Context;

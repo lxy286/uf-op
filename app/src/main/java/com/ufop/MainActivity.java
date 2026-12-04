@@ -1,4 +1,4 @@
-package com.islandlab;
+package com.ufop;
 
 import android.app.Activity;
 import android.graphics.Typeface;
@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView title = new TextView(this);
-        title.setText("岛实验室");
+        title.setText("uf-op");
         title.setTextColor(COLOR_TITLE);
         title.setTextSize(32f);
         title.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
@@ -115,7 +115,7 @@ public class MainActivity extends Activity {
         rowTitle.setIncludeFontPadding(false);
 
         TextView rowSub = new TextView(this);
-        rowSub.setText("开启后前摄左右两侧的两条胶囊弧线都不再绘制：收起成圆点、展开显示歌词时都干净。");
+        rowSub.setText("开启后，前摄左右两侧那两条胶囊弧线不再绘制：收起成圆点时不画，展开成长卡片时也不画——包括搭配 Color lyric 显示歌词的展开态。");
         rowSub.setTextColor(COLOR_SUB);
         rowSub.setTextSize(14f);
         rowSub.setLineSpacing(dp(3), 1f);
@@ -137,7 +137,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView hint = new TextView(this);
-        hint.setText("改动即时生效，不用重启系统界面。关掉开关即恢复系统原生绘制。");
+        hint.setText("改动即时生效，不用重启系统界面。关掉开关后两种状态都交还给系统原生绘制。");
         hint.setTextColor(COLOR_HINT);
         hint.setTextSize(12f);
         hint.setLineSpacing(dp(3), 1f);
@@ -178,7 +178,7 @@ public class MainActivity extends Activity {
         if (!ok) {
             bindSavedValue();
             Toast.makeText(this, "没有修改系统设置的权限，请先执行：\n"
-                    + "adb shell pm grant com.islandlab android.permission.WRITE_SECURE_SETTINGS",
+                    + "adb shell pm grant com.ufop android.permission.WRITE_SECURE_SETTINGS",
                     Toast.LENGTH_LONG).show();
         }
     }

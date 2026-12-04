@@ -1,4 +1,4 @@
-package com.islandlab;
+package com.ufop;
 
 import android.content.Context;
 import android.content.Intent;
@@ -15,9 +15,9 @@ import android.provider.Settings;
  */
 public final class Config {
 
-    public static final String ACTION = "com.islandlab.CFG";
+    public static final String ACTION = "com.ufop.CFG";
     public static final String EXTRA_HIDE = "hide";
-    public static final String KEY_HIDE_EARS = "islandlab_hide_ears";
+    public static final String KEY_HIDE_EARS = "ufop_hide_ears";
 
     /** 默认开启：装它就是为了去掉那两条线。 */
     public static final boolean DEFAULT_HIDE_EARS = true;
