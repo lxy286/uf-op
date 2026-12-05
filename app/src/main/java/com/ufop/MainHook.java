@@ -46,7 +46,7 @@ public class MainHook implements IXposedHookLoadPackage {
         }
         hookAppContext();
         hookDraw();
-        XposedBridge.log(TAG + " 1.15.0 loaded");
+        XposedBridge.log(TAG + " 1.15.1 loaded");
     }
 
     private static void hookAppContext() {
