@@ -24,12 +24,15 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * "Given caller package android is not running in process ..." 的 SecurityException，
  * 导致开关读数永远只能拿到默认值。
  * 改为 hook Application.attach(Context)，拿到 SystemUI 自己的 Context。
+ *
+ * 1.16.0：加入状态栏实时功耗文字（挂在 PhoneStatusBarView 上，位置可自由偏移）。
  */
 public class MainHook implements IXposedHookLoadPackage {
 
     private static final String TAG = "ufop";
     private static final String SYSTEMUI = "com.android.systemui";
     private static final String HOST = "com.oplus.systemui.plugins.seedling.capsule";
+    private static final String STATUS_BAR_VIEW = "com.android.systemui.statusbar.phone.PhoneStatusBarView";
 
     private static final int ID_EAR_LEFT = 0x7f090106;
     private static final int ID_EAR_RIGHT = 0x7f090152;
@@ -46,7 +49,8 @@ public class MainHook implements IXposedHookLoadPackage {
         }
         hookAppContext();
         hookDraw();
-        XposedBridge.log(TAG + " 1.15.2 loaded");
+        hookStatusBarPower(lp.classLoader);
+        XposedBridge.log(TAG + " 1.19.4 loaded"); android.util.Log.i("ufop", "1.19.4 loaded");
     }
 
     private static void hookAppContext() {
@@ -100,6 +104,53 @@ public class MainHook implements IXposedHookLoadPackage {
             });
         } catch (Throwable t) {
             XposedBridge.log(TAG + " draw hook fail " + t);
+        }
+    }
+
+    /**
+     * 状态栏功耗文字：跟着 PhoneStatusBarView 的 attach/detach 挂上和摘掉。
+     * 直接 hook View 层的同名方法，再用类名过滤——不同 ROM 里这两个方法可能被
+     * 声明在 PhoneStatusBarView 自己或某个中间基类上，挂在 View 上最稳。
+     */
+    private static void hookStatusBarPower(ClassLoader cl) {
+        try {
+            Class<?> cls = Class.forName(STATUS_BAR_VIEW, false, cl);
+            XposedBridge.log(TAG + " power: status bar class " + cls.getName());
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " power: class not found " + t);
+            return;
+        }
+        try {
+            Method attached = View.class.getDeclaredMethod("onAttachedToWindow");
+            attached.setAccessible(true);
+            boolean ok = installHook(attached, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    Object o = p.thisObject;
+                    if (o != null && STATUS_BAR_VIEW.equals(o.getClass().getName())) {
+                        PowerText.attach((ViewGroup) o);
+                    }
+                }
+            });
+            XposedBridge.log(TAG + " power: attach hook " + ok);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " power attach hook fail " + t);
+        }
+        try {
+            Method detached = View.class.getDeclaredMethod("onDetachedFromWindow");
+            detached.setAccessible(true);
+            boolean ok = installHook(detached, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    Object o = p.thisObject;
+                    if (o != null && STATUS_BAR_VIEW.equals(o.getClass().getName())) {
+                        PowerText.detach((ViewGroup) o);
+                    }
+                }
+            });
+            XposedBridge.log(TAG + " power: detach hook " + ok);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " power detach hook fail " + t);
         }
     }
 

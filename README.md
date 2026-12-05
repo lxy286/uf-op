@@ -1,6 +1,6 @@
 # uf-op
 
-一个 LSPosed 模块，用于**去掉 ColorOS 流体云（灵动胶囊）前摄两侧那两条圆弧短线**。
+一个 LSPosed 模块，给 ColorOS 补两个系统界面上的小改动：**去掉流体云胶囊两侧的圆弧**，以及**在状态栏显示实时功耗文字**（位置可自己拖）。
 
 这两条弧在系统里是「胶囊指示器」，本来只在胶囊收成一个圆点的时候才该出现。但实际用下来它有两种藏不住的状态：收成圆点时一直在，展开成一整条宽卡片（歌词、媒体、热点）时也照样画在卡片两端。如果你同时装了 Color lyric 这类把歌词塞进流体云的模块，卡片会经常保持展开态，那两条弧就几乎一直挂在前摄左右，很碍眼。
 
@@ -21,6 +21,60 @@
 ![真机实测：两种状态 × 开关开/关](docs/verify-both-states.png)
 
 上面四张是同一台机器连续截的（realme PYB110，ColorOS 17，汽水音乐 + Color lyric 歌词胶囊）：关掉开关，圆点两侧和展开卡片两侧的弧都回到原位；打开开关，两种状态一起消失。
+
+## 状态栏实时功耗（1.16.0 新增）
+
+把 O Next Box 的「状态栏功耗指示」搬了过来，并改成位置可以自己拖。
+
+- **显示内容**：放电为负、充电为正，一位小数，例如 `-1.3 W`；打开「显示电池温度」后变成 `-1.3 W 37.8℃`
+- **出现位置**：插入到状态栏时钟右边那个占位槽（`clock_for_fake`）的后面，所以默认就贴着时钟
+- **刷新**：亮屏 1.2 秒一次，最近 3 次采样取平均压抖动；息屏降到 5 秒一次
+- **颜色/字号**：颜色每次从时钟 TextView 现取，明暗主题自动跟随；字号 11sp 加粗
+
+### 位置怎么调
+
+App 里有「状态栏」分组 →「位置微调」卡片：先点一个元素（时间 / 通知图标 / 电池 / 信号 / 功率 / 温度），再用卡片里那条「上下」和那条「左右」滑杆调它。拖动时状态栏里的东西立刻跟着动，靠的是 `Settings.Global` 写入 + 一条 `com.ufop.CFG` 广播直接把 SystemUI 叫醒重画，不用重启系统界面。
+
+六个元素各存各的偏移、互不牵连：功率和温度是两个独立的 `TextView`，四个状态栏原生元素是直接对 `clock_for_fake`、`notification_icon_area`、`battery`、`statusIcons` 这几个 view 设 `translationX/Y`（1.19 起）。温度基准是「时钟右缘 + 固定 50dp」，不按功率视图宽度算，否则调功率时温度会跟着走（1.18 之前的 bug）。
+
+功率/温度文字的横坐标基准按**未平移的布局坐标**算，所以挪「时间」不会把功耗文字一起带走。
+
+原生元素贴着父容器边缘摆的时候，父容器默认会裁掉超出部分——所以往右挪一点就整块消失（看起来像被透明遮罩挡住）。1.19.4 起把这几条 view 的**整条祖先链**都设成 `clipChildren=false`、`clipToPadding=false`、`clipToOutline=false`（记录原值，卸载时还原），在窗口范围内就能随便挪。真正挪出屏幕边缘的部分还是会被窗口本身裁掉，这是物理边界。
+
+1.17.0 起文字不再插进时钟后面那个 `LinearLayout`，而是挂到状态栏根布局（`FrameLayout`）上靠 `translationX` 定位——那个槽位在 App 内只有很窄一段，挤在里面会被压到胶囊底下甚至换行。
+
+- 横向 `-260 … +300dp`，可以从时钟位置一路拖到屏幕两边
+- 纵向 `-16 … +10dp`，只能小范围微调
+
+纵向上限是结构性的：文字是插在状态栏那个窗口里的，`translationY` 一旦越过窗口下边界就会被窗口本身裁掉（不是父布局的 `clipChildren`，那层已经关掉了）。实测 `dy=+16dp` 只剩半截、`+40dp` 完全消失。想真正拖到状态栏以外，得改成在 SystemUI 里另开一个悬浮窗口，这一版没做。
+
+### 数据从哪来
+
+优先 `BatteryManager.BATTERY_PROPERTY_CURRENT_NOW`，拿不到再退回 `/sys/class/power_supply/battery/current_now`。
+
+单位有个坑：官方文档说这个属性是 µA，但本机（realme PYB110 / ColorOS 17）返回的其实是 mA（1566 就是 1.566 A）。所以代码里做了量级判定——先按 µA 算，结果小于 0.05 W 就按 mA 再算一遍，超过 60 W 再退回 µA。这样两种机型都不会算出 `0.0 W` 或者 `6000 W`。
+
+顺带一提，本机 sysfs 的 `current_now` 和框架值一致，但 `dumpsys battery` 里的 `Battery current` 是另一套统计（283 mA vs 1566 mA），别拿它对照。用 `Charge counter` 两分钟差值验算过，实际在 1 A 上下，和框架值对得上。
+
+### 和 O Next Box 共存
+
+两套同时开会看到两个功耗文字。已经用 root 把 O Next Box 的 `statusbar_power_enabled` 改成 `false`（原值备份在 `_work/onext.xml`，改回 `true` 再按原属主/chmod/restorecon 写回即可恢复）。
+
+### 配置键（`Settings.Global`）
+
+| 键 | 含义 |
+| --- | --- |
+| `ufop_power_on` | 实时功耗开关 |
+| `ufop_power_temp` | 是否显示温度 |
+| `ufop_power_dx` / `ufop_power_dy` | 功率的偏移，单位 dp×10 的整数 |
+| `ufop_temp_dx` / `ufop_temp_dy` | 温度的偏移，单位同上 |
+| `ufop_pos_clock_x` / `_y` | 时间的偏移（同一个 id 可能有多份，全部一起平移） |
+| `ufop_pos_notif_x` / `_y` | 通知图标区的偏移 |
+| `ufop_pos_battery_x` / `_y` | 电池（含百分比）的偏移 |
+| `ufop_pos_signal_x` / `_y` | 信号/WiFi 图标的偏移 |
+| `ufop_hide_ears` | 隐藏弧线（旧功能） |
+
+SystemUI 侧读 `Settings.Global` 不需要权限，App 侧写入需要 `WRITE_SECURE_SETTINGS`（已 grant）。原来的 ContentProvider 通道被 ColorOS 的 `OplusAppStartupManager` 拦了（`prevent start com.ufop ... by contentprovider com.android.systemui`），只留作兜底。
 
 ## 适用环境
 

@@ -1,0 +1,660 @@
+package com.ufop;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import de.robv.android.xposed.XposedBridge;
+
+/**
+ * 状态栏实时功耗文字（改自 O Next Box 的“状态栏功耗指示器”）。
+ *
+ * 挂载点：PhoneStatusBarView 里 status_bar_start_side_except_heads_up 这个 LinearLayout，
+ * 紧跟在 clock_for_fake 之后，所以默认就落在时钟右边。
+ * 位置自由化：X/Y 偏移（dp）以 translationX/Y 应用，并把整条祖先链的 clipChildren 关掉，
+ * 这样文字可以被拖到时钟左边、屏幕上沿或右侧图标区。
+ */
+final class PowerText implements Runnable {
+
+    private static final String TAG = "ufop";
+    private static final long TICK_MS = 1200L;
+    private static final long TICK_IDLE_MS = 5000L;
+    /** 温度相对功率默认位置的固定间距（dp），不是跟着功率视图宽度算的。 */
+    private static final float DEFAULT_TEMP_GAP = 50f;
+    private static final boolean DBG = false;
+    private static final boolean DBG_DUMP = false;
+
+    private static PowerText sInstance;
+
+    private final ViewGroup mRoot;
+    private final Context mCtx;
+    private final TextView mClock;
+    private final TextView mView;
+    private final TextView mTempView;
+    private final float mDensity;
+    private final Handler mMain = new Handler(Looper.getMainLooper());
+    private final List<ViewGroup> mClipHosts = new ArrayList<ViewGroup>();
+    private final List<Boolean> mClipChildren = new ArrayList<Boolean>();
+    private final List<Boolean> mClipPadding = new ArrayList<Boolean>();
+
+    private HandlerThread mThread;
+    private Handler mBg;
+    private BroadcastReceiver mRx;
+    private volatile boolean mDead;
+    private volatile boolean mScreenOn = true;
+    private int mColor = Integer.MIN_VALUE;
+    private String mLastSource = "";
+    private int mLogLeft = 3;
+    private final float[] mHist = new float[3];
+    private int mHistIdx;
+    private int mHistCount;
+
+    private final View mAnchor;
+    private final View mContainer;
+    private final boolean mOverlay;
+
+    private java.util.List<View> mClockHost = new java.util.ArrayList<View>();
+    private java.util.List<View> mNotifView = new java.util.ArrayList<View>();
+    private java.util.List<View> mBatteryView = new java.util.ArrayList<View>();
+    private java.util.List<View> mSignalView = new java.util.ArrayList<View>();
+
+    private static View byId(View root, String name) {
+        try {
+            int id = root.getResources().getIdentifier(name, "id", "com.android.systemui");
+            return id > 0 ? root.findViewById(id) : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 同一个 id 在状态栏里可能有真假两份（*_for_fake），全都收出来一起平移。 */
+    private static java.util.List<View> allById(View root, String name) {
+        java.util.List<View> out = new java.util.ArrayList<View>();
+        try {
+            int id = root.getResources().getIdentifier(name, "id", "com.android.systemui");
+            if (id > 0) {
+                collect(root, id, out);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static void collect(View v, int id, java.util.List<View> out) {
+        if (v == null || out.size() > 8) {
+            return;
+        }
+        if (v.getId() == id) {
+            out.add(v);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collect(g.getChildAt(i), id, out);
+            }
+        }
+    }
+
+    private PowerText(ViewGroup root, Context ctx, TextView clock, TextView view, TextView tempView,
+                      View anchor, View container, boolean overlay) {
+        mRoot = root;
+        mCtx = ctx;
+        mClock = clock;
+        mView = view;
+        mTempView = tempView;
+        mAnchor = anchor;
+        mContainer = container;
+        mOverlay = overlay;
+        mDensity = ctx.getResources().getDisplayMetrics().density;
+    }
+
+    /** 功率和温度是两个独立视图，各自有自己的偏移量。 */
+    private static TextView makeView(Context ctx) {
+        TextView tv = new TextView(ctx);
+        tv.setGravity(Gravity.CENTER_VERTICAL);
+        tv.setSingleLine(true);
+        tv.setMaxLines(1);
+        tv.setIncludeFontPadding(false);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        tv.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        tv.setTextColor(0xFFFFFFFF);
+        int pad = Math.round(4f * ctx.getResources().getDisplayMetrics().density);
+        tv.setPadding(pad, 0, pad, 0);
+        tv.setVisibility(View.GONE);
+        return tv;
+    }
+
+    private static FrameLayout.LayoutParams overlayParams() {
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        flp.gravity = Gravity.TOP | Gravity.START;
+        return flp;
+    }
+
+    // ---------------- 挂载 / 卸载 ----------------
+
+    static void attach(ViewGroup root) {
+        try {
+            XposedBridge.log(TAG + " power attach: " + root.getClass().getName());
+            PowerText cur = sInstance;
+            if (cur != null && cur.mRoot == root) {
+                cur.refreshNow();
+                return;
+            }
+            if (cur != null) {
+                cur.detach();
+            }
+            Context ctx = root.getContext();
+            if (ctx == null) {
+                return;
+            }
+            int idStart = root.getResources()
+                    .getIdentifier("status_bar_start_side_except_heads_up", "id", "com.android.systemui");
+            int idFake = root.getResources().getIdentifier("clock_for_fake", "id", "com.android.systemui");
+            int idClock = root.getResources().getIdentifier("clock", "id", "com.android.systemui");
+            View start = idStart > 0 ? root.findViewById(idStart) : null;
+            View fake = idFake > 0 ? root.findViewById(idFake) : null;
+            View clock = idClock > 0 ? root.findViewById(idClock) : null;
+            java.util.List<View> clockHosts = allById(root, "clock_for_fake");
+            if (clockHosts.isEmpty()) {
+                clockHosts = allById(root, "clock");
+            }
+            java.util.List<View> notifHosts = allById(root, "notification_icon_area");
+            java.util.List<View> batteryHosts = allById(root, "battery");
+            java.util.List<View> signalHosts = allById(root, "statusIcons");
+            XposedBridge.log(TAG + " pos views: clock=" + clockHosts.size()
+                    + " notif=" + notifHosts.size() + " battery=" + batteryHosts.size()
+                    + " signal=" + signalHosts.size());
+            if (!(start instanceof LinearLayout) || fake == null || fake.getParent() != start) {
+                XposedBridge.log(TAG + " power: status bar layout not matched");
+                return;
+            }
+            LinearLayout container = (LinearLayout) start;
+            TextView tv = makeView(ctx);
+            TextView tvTemp = makeView(ctx);
+
+            // 直接挂到状态栏根布局（FrameLayout）上再靠 translationX 定位，
+            // 而不是插进时钟后面那个 LinearLayout：那个槽位在 App 内只有很窄一段，
+            // 文字会被挤到胶囊底下甚至换行。挂根布局后宽度不再受限。
+            boolean overlay = root instanceof FrameLayout;
+            View anchor = fake;
+            if (overlay) {
+                root.addView(tv, overlayParams());
+                root.addView(tvTemp, overlayParams());
+            } else {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                int idx = container.indexOfChild(fake) + 1;
+                container.addView(tv, idx, lp);
+                container.addView(tvTemp, idx + 1, lp);
+            }
+
+            sInstance = new PowerText(root, ctx, clock instanceof TextView ? (TextView) clock : null,
+                    tv, tvTemp, anchor, container, overlay);
+            sInstance.mClockHost = clockHosts;
+            sInstance.mNotifView = notifHosts;
+            sInstance.mBatteryView = batteryHosts;
+            sInstance.mSignalView = signalHosts;
+            sInstance.start();
+            if (DBG_DUMP) {
+                dumpTree(root, 0);
+            }
+            XposedBridge.log(TAG + " power attached");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " power attach fail " + t);
+        }
+    }
+
+    /** 一次性把状态栏视图树打出来，方便挑要移动的目标。 */
+    private static void dumpTree(View v, int depth) {
+        if (v == null || depth > 7) {
+            return;
+        }
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < depth; i++) {
+                sb.append('.');
+            }
+            String idName = "?";
+            try {
+                int id = v.getId();
+                if (id != View.NO_ID) {
+                    idName = v.getResources().getResourceName(id);
+                }
+            } catch (Throwable ignored) {
+            }
+            sb.append(v.getClass().getSimpleName()).append(" id=").append(idName)
+                    .append(' ').append(v.getWidth()).append('x').append(v.getHeight())
+                    .append(" vis=").append(v.getVisibility());
+            XposedBridge.log(TAG + " tree " + sb);
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    dumpTree(g.getChildAt(i), depth + 1);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static void detach(ViewGroup root) {
+        PowerText cur = sInstance;
+        if (cur != null && (root == null || cur.mRoot == root)) {
+            cur.detach();
+        }
+    }
+
+    private void start() {
+        Config.setListener(new Runnable() {
+            @Override
+            public void run() {
+                refreshNow();
+            }
+        });
+        mThread = new HandlerThread("ufop-power");
+        mThread.start();
+        mBg = new Handler(mThread.getLooper());
+        try {
+            mRx = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent i) {
+                    String a = i == null ? null : i.getAction();
+                    if (Intent.ACTION_SCREEN_OFF.equals(a)) {
+                        mScreenOn = false;
+                    } else if (Intent.ACTION_SCREEN_ON.equals(a)) {
+                        mScreenOn = true;
+                        refreshNow();
+                    }
+                }
+            };
+            IntentFilter f = new IntentFilter();
+            f.addAction(Intent.ACTION_SCREEN_ON);
+            f.addAction(Intent.ACTION_SCREEN_OFF);
+            mCtx.registerReceiver(mRx, f);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " power rx fail " + t);
+        }
+        disableClip();
+        Handler h = mBg;
+        if (h != null) {
+            h.post(this);
+        }
+    }
+
+    private void detach() {
+        mDead = true;
+        if (sInstance == this) {
+            sInstance = null;
+        }
+        Config.setListener(null);
+        Handler h = mBg;
+        if (h != null) {
+            h.removeCallbacksAndMessages(null);
+        }
+        if (mThread != null) {
+            try {
+                mThread.quitSafely();
+            } catch (Throwable ignored) {
+            }
+            mThread = null;
+        }
+        mBg = null;
+        try {
+            if (mRx != null) {
+                mCtx.unregisterReceiver(mRx);
+            }
+        } catch (Throwable ignored) {
+        }
+        mRx = null;
+        for (int i = 0; i < mClipHosts.size(); i++) {
+            try {
+                ViewGroup g = mClipHosts.get(i);
+                g.setClipChildren(mClipChildren.get(i).booleanValue());
+                g.setClipToPadding(mClipPadding.get(i).booleanValue());
+            } catch (Throwable ignored) {
+            }
+        }
+        mClipHosts.clear();
+        mClipChildren.clear();
+        mClipPadding.clear();
+        applyAll(mClockHost, 0f, 0f);
+        applyAll(mNotifView, 0f, 0f);
+        applyAll(mBatteryView, 0f, 0f);
+        applyAll(mSignalView, 0f, 0f);
+        try {
+            ViewParent p1 = mView.getParent();
+            if (p1 instanceof ViewGroup) {
+                ((ViewGroup) p1).removeView(mView);
+            }
+            ViewParent p2 = mTempView.getParent();
+            if (p2 instanceof ViewGroup) {
+                ((ViewGroup) p2).removeView(mTempView);
+            }
+        } catch (Throwable ignored) {
+        }
+        XposedBridge.log(TAG + " power detached");
+    }
+
+    /** 整条祖先链都不裁剪，文字才能被拖出原来那一小块。 */
+    private void disableClip() {
+        relaxClipFor(mView);
+        relaxClipForAll(mClockHost);
+        relaxClipForAll(mNotifView);
+        relaxClipForAll(mBatteryView);
+        relaxClipForAll(mSignalView);
+    }
+
+    private void relaxClipForAll(java.util.List<View> views) {
+        if (views == null) {
+            return;
+        }
+        for (int i = 0; i < views.size(); i++) {
+            relaxClipFor(views.get(i));
+        }
+    }
+
+    /**
+     * 把一个 view 的祖先链全部改成不裁剪。
+     * 状态栏右侧那几个图标本来就是贴着父容器右边缘摆的，父容器默认 clipChildren=true，
+     * 一往右挪就整块被父容器裁掉——看起来就像被一层透明遮罩挡住。
+     */
+    private void relaxClipFor(View v) {
+        if (v == null) {
+            return;
+        }
+        try {
+            ViewParent p = v.getParent();
+            int depth = 0;
+            while (p instanceof ViewGroup && depth < 8) {
+                ViewGroup g = (ViewGroup) p;
+                if (!mClipHosts.contains(g)) {
+                    mClipHosts.add(g);
+                    mClipChildren.add(Boolean.valueOf(g.getClipChildren()));
+                    mClipPadding.add(Boolean.valueOf(g.getClipToPadding()));
+                    g.setClipChildren(false);
+                    g.setClipToPadding(false);
+                    try {
+                        g.setClipToOutline(false);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                p = g.getParent();
+                depth++;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------- 刷新 ----------------
+
+    /** 主线程：配置一变就立刻套用偏移并马上取一次数。 */
+    private void refreshNow() {
+        if (mDead) {
+            return;
+        }
+        try {
+            applyOffsets(Config.snapshot(mCtx));
+        } catch (Throwable ignored) {
+        }
+        Handler h = mBg;
+        if (h != null) {
+            h.removeCallbacks(this);
+            h.post(this);
+        }
+    }
+
+    @Override
+    public void run() {
+        if (mDead) {
+            return;
+        }
+        long delay = TICK_MS;
+        try {
+            if (!mScreenOn) {
+                delay = TICK_IDLE_MS;
+            } else {
+                Config.Snapshot cfg = Config.snapshot(mCtx);
+                mMain.post(new Sync(cfg));
+                if (!cfg.powerOn) {
+                    mMain.post(mHide);
+                } else {
+                    Battery.Sample s = Battery.read(mCtx);
+                    if (!s.source.equals(mLastSource) || mLogLeft > 0) {
+                        mLogLeft--;
+                        mLastSource = s.source;
+                        XposedBridge.log(TAG + " power sample src=" + s.source
+                                + " w=" + s.watts + " t=" + s.tempC
+                                + " raw=" + s.rawCurrent + "/" + s.rawVoltage);
+                    }
+                    String text = formatWatts(smooth(s.watts));
+                    String tempText = cfg.powerTemp ? formatTemp(s.tempC) : "";
+                    if (text.length() == 0) {
+                        mMain.post(mHide);
+                    } else {
+                        mMain.post(new Apply(text, tempText, cfg));
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        Handler h = mBg;
+        if (h != null && !mDead) {
+            h.postDelayed(this, delay);
+        }
+    }
+
+    private final class Sync implements Runnable {
+        private final Config.Snapshot mCfg;
+
+        Sync(Config.Snapshot cfg) {
+            mCfg = cfg;
+        }
+
+        @Override
+        public void run() {
+            if (!mDead) {
+                applyOffsets(mCfg);
+            }
+        }
+    }
+
+    private final Runnable mHide = new Runnable() {
+        @Override
+        public void run() {
+            if (mDead) {
+                return;
+            }
+            if (mView.getVisibility() != View.GONE) {
+                mView.setVisibility(View.GONE);
+            }
+            if (mTempView.getVisibility() != View.GONE) {
+                mTempView.setVisibility(View.GONE);
+            }
+        }
+    };
+
+    private final class Apply implements Runnable {
+        private final String mText;
+        private final String mTempText;
+        private final Config.Snapshot mCfg;
+
+        Apply(String text, String tempText, Config.Snapshot cfg) {
+            mText = text;
+            mTempText = tempText;
+            mCfg = cfg;
+        }
+
+        @Override
+        public void run() {
+            if (mDead) {
+                return;
+            }
+            try {
+                if (!mText.contentEquals(mView.getText())) {
+                    mView.setText(mText);
+                }
+                if (!mTempText.contentEquals(mTempView.getText())) {
+                    mTempView.setText(mTempText);
+                }
+                int color = mClock != null ? mClock.getCurrentTextColor() : 0xFFFFFFFF;
+                if (color != mColor) {
+                    mColor = color;
+                    mView.setTextColor(color);
+                    mTempView.setTextColor(color);
+                }
+                applyOffsets(mCfg);
+                if (mView.getVisibility() != View.VISIBLE) {
+                    mView.setVisibility(View.VISIBLE);
+                }
+                int wantTemp = mTempText.length() > 0 ? View.VISIBLE : View.GONE;
+                if (mTempView.getVisibility() != wantTemp) {
+                    mTempView.setVisibility(wantTemp);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void applyOffsets(Config.Snapshot cfg) {
+        // 状态栏原生元素：时间 / 通知图标 / 电池 / 信号，各自独立偏移
+        applyAll(mClockHost, cfg.clockDx, cfg.clockDy);
+        applyAll(mNotifView, cfg.notifDx, cfg.notifDy);
+        applyAll(mBatteryView, cfg.batteryDx, cfg.batteryDy);
+        applyAll(mSignalView, cfg.signalDx, cfg.signalDy);
+
+        float base = mOverlay ? anchorX() : 0f;
+        float x = base + cfg.dx * mDensity;
+        if (mView.getTranslationX() != x) {
+            mView.setTranslationX(x);
+        }
+        float y = cfg.dy * mDensity;
+        if (mView.getTranslationY() != y) {
+            mView.setTranslationY(y);
+        }
+
+        // 温度有自己的一份基准（时钟右边固定距离），不再跟着功率走，
+        // 否则调功率时两个数字一起动，等于只有一组位置。
+        float tempBase = mOverlay ? anchorX() + DEFAULT_TEMP_GAP * mDensity : 0f;
+        float tx = tempBase + cfg.tempDx * mDensity;
+        if (mTempView.getTranslationX() != tx) {
+            mTempView.setTranslationX(tx);
+        }
+        float ty = cfg.tempDy * mDensity;
+        if (mTempView.getTranslationY() != ty) {
+            mTempView.setTranslationY(ty);
+        }
+        if (DBG && mLogLeft > 0) {
+            XposedBridge.log(TAG + " off base=" + base + " px=" + x + " tbase=" + tempBase
+                    + " tx=" + tx + " w=" + mView.getWidth() + " tw=" + mTempView.getWidth());
+        }
+    }
+
+    private void applyAll(java.util.List<View> list, float dxDp, float dyDp) {
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            applyOne(list.get(i), dxDp, dyDp);
+        }
+    }
+
+    private void applyOne(View v, float dxDp, float dyDp) {
+        if (v == null) {
+            return;
+        }
+        try {
+            float x = dxDp * mDensity;
+            float y = dyDp * mDensity;
+            if (v.getTranslationX() != x) {
+                v.setTranslationX(x);
+            }
+            if (v.getTranslationY() != y) {
+                v.setTranslationY(y);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 视图未平移时的左边，换算到状态栏根布局坐标系里。 */
+    private float rawLeft(View v) {
+        float x = 0f;
+        View c = v;
+        int guard = 0;
+        while (c != null && c != mRoot && guard++ < 20) {
+            x += c.getLeft();
+            ViewParent p = c.getParent();
+            if (p instanceof ViewGroup) {
+                x -= ((ViewGroup) p).getScrollX();
+            }
+            c = p instanceof View ? (View) p : null;
+        }
+        return x;
+    }
+
+    /** 文字默认该出现的横坐标：时钟（或它的占位槽）右边，换成当前窗口内的像素。 */
+    private float anchorX() {
+        View ref = mAnchor;
+        if (ref == null || ref.getWidth() <= 0) {
+            ref = mClock;
+        }
+        if (ref != null && ref.getWidth() > 0) {
+            return rawLeft(ref) + ref.getWidth() + 6f * mDensity;
+        }
+        if (mContainer != null) {
+            return rawLeft(mContainer) + 8f * mDensity;
+        }
+        return 8f * mDensity;
+    }
+
+    /** 取最近三次的平均，压一下 sysfs 电流的抖动。 */
+    private float smooth(float w) {
+        if (Float.isNaN(w)) {
+            return w;
+        }
+        mHist[mHistIdx] = w;
+        mHistIdx = (mHistIdx + 1) % mHist.length;
+        if (mHistCount < mHist.length) {
+            mHistCount++;
+        }
+        float sum = 0f;
+        for (int i = 0; i < mHistCount; i++) {
+            sum += mHist[i];
+        }
+        return sum / mHistCount;
+    }
+
+    private static String formatWatts(float watts) {
+        if (Float.isNaN(watts)) {
+            return "";
+        }
+        float w = watts;
+        if (Math.abs(w) < 0.05f) {
+            w = 0f;
+        }
+        return String.format(Locale.US, "%.1f W", Float.valueOf(w));
+    }
+
+    private static String formatTemp(float tempC) {
+        if (Float.isNaN(tempC)) {
+            return "";
+        }
+        return String.format(Locale.US, "%.1f℃", Float.valueOf(tempC));
+    }
+}

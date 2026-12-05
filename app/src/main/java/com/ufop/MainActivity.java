@@ -14,6 +14,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.Locale;
+
 /**
  * 设置页。样式照 Color lyric（COUI / ColorOS 设置风）：纯黑底、大号粗体标题、
  * 灰色分组标题、深灰圆角卡片、蓝色胶囊开关。
@@ -26,9 +28,31 @@ public class MainActivity extends Activity {
     private static final int COLOR_SECTION = 0xFF8E8E93;
     private static final int COLOR_SUB = 0xFF8E8E93;
     private static final int COLOR_HINT = 0xFF6E6E73;
+    private static final int COLOR_ACCENT = 0xFF0A84FF;
 
     private CouiSwitch mSwitch;
     private boolean mBinding;
+
+    private static final int MIN_X = -260;
+    private static final int MAX_X = 300;
+    private static final int MIN_Y = -16;
+    private static final int MAX_Y = 10;
+
+    private static final String[] ELEM_KEYS = {"clock", "notif", "battery", "signal", "power", "temp"};
+    private static final String[] ELEM_LABELS = {"时间", "通知图标", "电池", "信号", "功率", "温度"};
+
+    private String mElem = "power";
+    private Slider mSX;
+    private Slider mSY;
+    private final java.util.HashMap<String, TextView> mChipViews =
+            new java.util.HashMap<String, TextView>();
+    private long mLastCommit;
+
+    /** 一条滑杆 + 它右上角那个数值文字。 */
+    private static final class Slider {
+        PositionBar bar;
+        TextView value;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -83,7 +107,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("流体云细节修正");
+        sub.setText("流体云细节修正 · 状态栏功耗");
         sub.setTextColor(COLOR_SECTION);
         sub.setTextSize(14f);
         sub.setIncludeFontPadding(false);
@@ -91,6 +115,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(8);
         root.addView(sub, subLp);
+
+        // ---------------- 流体云 ----------------
 
         root.addView(sectionLabel("流体云"), marginParams(dp(30), dp(10)));
 
@@ -161,7 +187,338 @@ public class MainActivity extends Activity {
             }
         });
 
+        // ---------------- 状态栏 ----------------
+
+        root.addView(sectionLabel("状态栏"), marginParams(dp(32), dp(10)));
+
+        addSwitchCard(root, "实时功耗",
+                "在状态栏时钟旁边显示电池当前功率，充电为正、放电为负，约每秒刷新。"
+                        + "数据直接取自系统电池接口，不需要 root。",
+                Config.readPowerOn(this), new BoolSink() {
+                    @Override
+                    public void accept(boolean v) {
+                        Config.setPowerOn(MainActivity.this, v);
+                    }
+                });
+
+        addSwitchCard(root, "显示电池温度",
+                "跟在功率后面显示电池温度，例如「-1.0 W 37.7℃」。",
+                Config.readPowerTemp(this), new BoolSink() {
+                    @Override
+                    public void accept(boolean v) {
+                        Config.setPowerTemp(MainActivity.this, v);
+                    }
+                });
+
+        root.addView(buildPositionCard(), marginParams(dp(12), 0));
+
+        TextView powerHint = new TextView(this);
+        powerHint.setText("时间、通知图标、电池、信号这四个是状态栏原生元素，功率和温度是模块自己画的两段文字，"
+                + "六者各自存偏移、互不牵连。改错了点卡片里的「重置当前」或「全部重置」。");
+        powerHint.setTextColor(COLOR_HINT);
+        powerHint.setTextSize(12f);
+        powerHint.setLineSpacing(dp(3), 1f);
+        root.addView(powerHint, marginParams(dp(14), 0));
+
         return scroll;
+    }
+
+    private interface BoolSink {
+        void accept(boolean value);
+    }
+
+    private CouiSwitch addSwitchCard(LinearLayout root, String title, String desc,
+                                     boolean checked, final BoolSink sink) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(COLOR_CARD);
+        bg.setCornerRadius(dp(26));
+        card.setBackground(bg);
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+        card.setClickable(true);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(COLOR_TITLE);
+        t.setTextSize(19f);
+        t.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        t.setIncludeFontPadding(false);
+
+        TextView d = new TextView(this);
+        d.setText(desc);
+        d.setTextColor(COLOR_SUB);
+        d.setTextSize(14f);
+        d.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = dp(6);
+        texts.addView(t);
+        texts.addView(d, dLp);
+
+        final CouiSwitch sw = new CouiSwitch(this);
+        sw.setChecked(checked, false);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.leftMargin = dp(16);
+
+        card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(sw, swLp);
+
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sw.toggle();
+            }
+        });
+        sw.setOnCheckedChangeListener(new CouiSwitch.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CouiSwitch view, boolean isChecked) {
+                sink.accept(isChecked);
+            }
+        });
+
+        root.addView(card, marginParams(dp(0), dp(12)));
+        return sw;
+    }
+
+    private View buildPositionCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(COLOR_CARD);
+        bg.setCornerRadius(dp(26));
+        card.setBackground(bg);
+        card.setPadding(dp(20), dp(18), dp(20), dp(16));
+
+        TextView t = new TextView(this);
+        t.setText("位置微调");
+        t.setTextColor(COLOR_TITLE);
+        t.setTextSize(19f);
+        t.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        t.setIncludeFontPadding(false);
+
+        TextView d = new TextView(this);
+        d.setText("先选一个要挪的元素，再用下面两条滑杆调左右、上下。"
+                + "拖动时状态栏里立刻跟着动，不用重启系统界面。每个元素各存各的偏移，互不影响。");
+        d.setTextColor(COLOR_SUB);
+        d.setTextSize(14f);
+        d.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = dp(6);
+
+        card.addView(t);
+        card.addView(d, dLp);
+
+        // 元素选择器：两行三列
+        LinearLayout selector = new LinearLayout(this);
+        selector.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = null;
+        for (int i = 0; i < ELEM_KEYS.length; i++) {
+            if (i % 3 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowLp.topMargin = i == 0 ? dp(18) : dp(8);
+                selector.addView(row, rowLp);
+            }
+            TextView chip = buildChip(ELEM_KEYS[i], ELEM_LABELS[i]);
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            int gap = dp(8) / 2;
+            chipLp.leftMargin = gap;
+            chipLp.rightMargin = gap;
+            row.addView(chip, chipLp);
+        }
+        card.addView(selector, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        mSY = buildSlider(card, "上下", MIN_Y, MAX_Y, 0, true);
+        mSX = buildSlider(card, "左右", MIN_X, MAX_X, 0, false);
+
+        TextView hint = new TextView(this);
+        hint.setText("左右可以从 -260dp 拖到 +300dp；上下只有 -16…+10dp，因为状态栏各元素都在状态栏那个窗口里，"
+                + "越过窗口下沿会被窗口本身裁掉。上下滑杆离手那一下才落定，避免中途跳得很碎。");
+        hint.setTextColor(COLOR_HINT);
+        hint.setTextSize(12f);
+        hint.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintLp.topMargin = dp(16);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actLp.topMargin = dp(12);
+
+        TextView resetOne = actionLink("重置当前", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Config.setOffset(MainActivity.this, mElem, 0f, 0f);
+                loadOffsets(mElem);
+            }
+        });
+        TextView resetAll = actionLink("全部重置", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                for (String key : ELEM_KEYS) {
+                    Config.setOffset(MainActivity.this, key, 0f, 0f);
+                }
+                loadOffsets(mElem);
+            }
+        });
+        LinearLayout.LayoutParams oneLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        oneLp.rightMargin = dp(22);
+        actions.addView(resetOne, oneLp);
+        actions.addView(resetAll);
+
+        card.addView(hint, hintLp);
+        card.addView(actions, actLp);
+
+        selectElem("power");
+        return card;
+    }
+
+    private TextView actionLink(String text, View.OnClickListener l) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(COLOR_ACCENT);
+        tv.setTextSize(14f);
+        tv.setIncludeFontPadding(false);
+        tv.setPadding(0, dp(8), 0, dp(4));
+        tv.setClickable(true);
+        tv.setOnClickListener(l);
+        return tv;
+    }
+
+    private TextView buildChip(final String key, String label) {
+        final TextView chip = new TextView(this);
+        chip.setText(label);
+        chip.setTextSize(14f);
+        chip.setGravity(Gravity.CENTER);
+        chip.setIncludeFontPadding(false);
+        chip.setPadding(0, dp(9), 0, dp(9));
+        chip.setClickable(true);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selectElem(key);
+            }
+        });
+        mChipViews.put(key, chip);
+        styleChip(chip, false);
+        return chip;
+    }
+
+    private void styleChip(TextView chip, boolean selected) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(selected ? COLOR_ACCENT : 0xFF2C2C2E);
+        bg.setCornerRadius(dp(20));
+        chip.setBackground(bg);
+        chip.setTextColor(selected ? 0xFFFFFFFF : COLOR_TITLE);
+        chip.setTypeface(Typeface.create(Typeface.DEFAULT,
+                selected ? Typeface.BOLD : Typeface.NORMAL));
+    }
+
+    private void selectElem(String key) {
+        mElem = key;
+        for (String k : ELEM_KEYS) {
+            TextView chip = mChipViews.get(k);
+            if (chip != null) {
+                styleChip(chip, k.equals(key));
+            }
+        }
+        loadOffsets(key);
+    }
+
+    private void loadOffsets(String key) {
+        int dx = Math.round(Config.readOffset(this, key, true));
+        int dy = Math.round(Config.readOffset(this, key, false));
+        mSX.bar.setValue(dx);
+        mSY.bar.setValue(dy);
+        mSX.value.setText(String.format(Locale.US, "%+d dp", Integer.valueOf(dx)));
+        mSY.value.setText(String.format(Locale.US, "%+d dp", Integer.valueOf(dy)));
+    }
+
+    private TextView subLabel(String text, int topMargin) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(COLOR_TITLE);
+        tv.setTextSize(15f);
+        tv.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        tv.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = topMargin;
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private Slider buildSlider(LinearLayout parent, String label, int min, int max, int value,
+                               final boolean yAxis) {
+        final Slider s = new Slider();
+        s.value = buildBarRow(parent, label, dp(14));
+        s.bar = new PositionBar(this);
+        s.bar.configure(min, max, value);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        lp.topMargin = dp(2);
+        parent.addView(s.bar, lp);
+        s.value.setText(String.format(Locale.US, "%+d dp", Integer.valueOf(value)));
+        s.bar.setListener(new PositionBar.Listener() {
+            @Override
+            public void onChanged(int v, boolean finished) {
+                s.value.setText(String.format(Locale.US, "%+d dp", Integer.valueOf(v)));
+                commit(finished);
+            }
+        });
+        return s;
+    }
+
+    /** 一行「左右 +12 dp」，返回右边的数值 TextView。 */
+    private TextView buildBarRow(LinearLayout parent, String label, int topMargin) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = topMargin;
+
+        TextView name = new TextView(this);
+        name.setText(label);
+        name.setTextColor(COLOR_TITLE);
+        name.setTextSize(15f);
+        name.setIncludeFontPadding(false);
+
+        TextView value = new TextView(this);
+        value.setTextColor(COLOR_SUB);
+        value.setTextSize(15f);
+        value.setGravity(Gravity.END);
+        value.setIncludeFontPadding(false);
+
+        row.addView(name, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(value, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(row, rowLp);
+        return value;
+    }
+
+    private void commit(boolean finished) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!finished && now - mLastCommit < 50) {
+            return;
+        }
+        mLastCommit = now;
+        Config.setOffset(this, mElem, mSX.bar.getValue(), mSY.bar.getValue());
     }
 
     private void bindSavedValue() {
