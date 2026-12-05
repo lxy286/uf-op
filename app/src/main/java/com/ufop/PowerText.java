@@ -72,6 +72,12 @@ final class PowerText implements Runnable {
     private final View mContainer;
     private final boolean mOverlay;
 
+    /** 跟着状态栏原生图标一起淡出用的参照：电池/信号图标那些。 */
+    private View mRefView;
+    private float mRefAlpha = 1f;
+    private android.view.ViewTreeObserver.OnPreDrawListener mPreDraw;
+    private int mAlphaLog = 6;
+
     private java.util.List<View> mClockHost = new java.util.ArrayList<View>();
     private java.util.List<View> mNotifView = new java.util.ArrayList<View>();
     private java.util.List<View> mBatteryView = new java.util.ArrayList<View>();
@@ -214,6 +220,9 @@ final class PowerText implements Runnable {
             sInstance.mNotifView = notifHosts;
             sInstance.mBatteryView = batteryHosts;
             sInstance.mSignalView = signalHosts;
+            // 参照物优先取电池、信号这类「多任务栏呼出时一定会一起消失」的原生图标。
+            // 时钟不行：锁屏上时钟本来就是藏起来的。
+            sInstance.mRefView = firstOr(sInstance.mBatteryView, sInstance.mSignalView, clockHosts);
             sInstance.start();
             if (DBG_DUMP) {
                 dumpTree(root, 0);
@@ -222,6 +231,100 @@ final class PowerText implements Runnable {
         } catch (Throwable t) {
             XposedBridge.log(TAG + " power attach fail " + t);
         }
+    }
+
+    private static View firstOr(java.util.List<View> a, java.util.List<View> b,
+                                java.util.List<View> c) {
+        for (java.util.List<View> l : new java.util.List[]{a, b, c}) {
+            if (l != null && !l.isEmpty()) {
+                return l.get(0);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 让功耗文字跟着状态栏原生图标一起淡入淡出。
+     *
+     * 我们这个 TextView 是直接挂在状态栏根布局上的，不属于「状态栏内容」那一坨，
+     * 所以上滑呼出多任务栏时，系统把时钟/电池/信号整体淡掉或藏起来，这两段文字却留着，
+     * 看起来就像浮在上面。这里每帧画之前去读一次参照图标（电池/信号）的实际透明度，
+     * 把它（连同祖先链的 alpha 一起算）乘到我们的视图上；参照图标整个被 setVisibility 藏了，就把 alpha 归零。
+     * 只在数值变化时才写，避免每帧都 invalidate。
+     */
+    private void installAlphaBridge() {
+        try {
+            final android.view.ViewTreeObserver vto = mRoot.getViewTreeObserver();
+            mPreDraw = new android.view.ViewTreeObserver.OnPreDrawListener() {
+                @Override
+                public boolean onPreDraw() {
+                    try {
+                        syncRefAlpha();
+                    } catch (Throwable ignored) {
+                    }
+                    return true;
+                }
+            };
+            vto.addOnPreDrawListener(mPreDraw);
+            XposedBridge.log(TAG + " alpha bridge ref="
+                    + (mRefView == null ? "null" : mRefView.getClass().getSimpleName()));
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " alpha bridge fail " + t);
+        }
+    }
+
+    private void removeAlphaBridge() {
+        if (mPreDraw == null) {
+            return;
+        }
+        try {
+            android.view.ViewTreeObserver vto = mRoot.getViewTreeObserver();
+            if (vto.isAlive()) {
+                vto.removeOnPreDrawListener(mPreDraw);
+            }
+        } catch (Throwable ignored) {
+        }
+        mPreDraw = null;
+    }
+
+    private void syncRefAlpha() {
+        View ref = mRefView;
+        if (ref == null || mDead) {
+            return;
+        }
+        float a = ref.isShown() ? effectiveAlpha(ref) : 0f;
+        if (a > 1f) {
+            a = 1f;
+        }
+        if (a < 0f) {
+            a = 0f;
+        }
+        if (Math.abs(a - mRefAlpha) < 0.004f) {
+            return;
+        }
+        if (mAlphaLog > 0) {
+            mAlphaLog--;
+            XposedBridge.log(TAG + " ref alpha " + mRefAlpha + " -> " + a);
+        }
+        mRefAlpha = a;
+        mView.setAlpha(a);
+        mTempView.setAlpha(a);
+    }
+
+    /** 透明度不会从父布局自动继承到子 view 的 getAlpha()，要自己把祖先链乘一遍。 */
+    private float effectiveAlpha(View v) {
+        float a = 1f;
+        View c = v;
+        int guard = 0;
+        while (c != null && guard++ < 12) {
+            a *= c.getAlpha();
+            ViewParent p = c.getParent();
+            if (p == mRoot || !(p instanceof View)) {
+                break;
+            }
+            c = (View) p;
+        }
+        return a;
     }
 
     /** 一次性把状态栏视图树打出来，方便挑要移动的目标。 */
@@ -305,6 +408,7 @@ final class PowerText implements Runnable {
             XposedBridge.log(TAG + " power rx fail " + t);
         }
         disableClip();
+        installAlphaBridge();
         Handler h = mBg;
         if (h != null) {
             h.post(this);
@@ -313,6 +417,7 @@ final class PowerText implements Runnable {
 
     private void detach() {
         mDead = true;
+        removeAlphaBridge();
         if (sInstance == this) {
             sInstance = null;
         }
