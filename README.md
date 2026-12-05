@@ -18,6 +18,10 @@
 
 切换即时生效，不需要重启系统界面。
 
+![真机实测：两种状态 × 开关开/关](docs/verify-both-states.png)
+
+上面四张是同一台机器连续截的（realme PYB110，ColorOS 17，汽水音乐 + Color lyric 歌词胶囊）：关掉开关，圆点两侧和展开卡片两侧的弧都回到原位；打开开关，两种状态一起消失。
+
 ## 适用环境
 
 - ColorOS 17（Android 15/16），实测机型 realme PYB110 / RMX5200
@@ -98,6 +102,16 @@ adb shell pm grant com.ufop android.permission.WRITE_SECURE_SETTINGS   # 需要 
 1. 在 LSPosed 里启用「uf-op」，作用域勾 **系统界面**
 2. 重启系统界面（或重启手机）让它加载
 3. 打开 App，开关默认已开
+
+## 装了没反应？先看这里
+
+LSPosed 是按 `assets/xposed_init` 里的类名去加载入口的。这个文件如果和 `AndroidManifest.xml` 的 `package` 对不上（比如改了包名却漏改它），类加载失败，LSPosed 不会弹任何提示，模块就是「启用状态但完全没注入」，表现是开关怎么拨都没变化。
+
+排查顺序：
+
+1. `adb shell su -c 'grep -a ufop /data/adb/lspd/log/modules_*.log'`，能看到 `ufop 1.15.2 loaded` 才算真的注入成功
+2. 看不到就先核对 `app/src/main/assets/xposed_init` 是否等于 `<包名>.MainHook`
+3. 重装模块后 LSPosed 有时要刷新一次：打开一次 LSPosed 管理器，再重启系统界面
 
 ## OTA 之后如果失效
 
