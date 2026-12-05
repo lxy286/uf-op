@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -42,6 +43,7 @@ final class PowerText implements Runnable {
     private static final float DEFAULT_TEMP_GAP = 50f;
     private static final boolean DBG = false;
     private static final boolean DBG_DUMP = false;
+    private static final boolean DOT_DUMP = false;
 
     private static PowerText sInstance;
 
@@ -82,6 +84,15 @@ final class PowerText implements Runnable {
     private java.util.List<View> mNotifView = new java.util.ArrayList<View>();
     private java.util.List<View> mBatteryView = new java.util.ArrayList<View>();
     private java.util.List<View> mSignalView = new java.util.ArrayList<View>();
+
+    /** 小米超级岛式的右侧小圆点：自己画一个圆，贴在流体云胶囊右边。 */
+    private View mDot;
+    private View mDotAnchor;
+    private int mDotSize;
+    private final int[] mLoc = new int[2];
+    private final int[] mLoc2 = new int[2];
+    private Config.Snapshot mLastCfg;
+    private static final float DOT_GAP_DP = 5f;
 
     private static View byId(View root, String name) {
         try {
@@ -156,6 +167,55 @@ final class PowerText implements Runnable {
         return flp;
     }
 
+    /** 小圆点：纯黑实心圆，跟流体云胶囊一个颜色，看起来就是胶囊右边多出来的那一颗。 */
+    private static View makeDot(Context ctx) {
+        View v = new View(ctx);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(0xFF000000);
+        v.setBackground(g);
+        v.setVisibility(View.GONE);
+        v.setClickable(false);
+        return v;
+    }
+
+    /**
+     * 找流体云胶囊本体，圆点要贴着它的右边缘摆。
+     *
+     * seeding_card_container 是个铺满整条状态栏的外壳（1440x160），拿它当锚点会把圆点甩到屏幕外；
+     * 真正那颗黑胶囊是插件里的 capsule_view（CapsuleView），展开/收起时宽度会变，正好是我们要的参照。
+     */
+    private static View findCapsule(View root) {
+        View v = byId(root, "capsule_view");
+        if (v != null) {
+            return v;
+        }
+        v = findByClass(root, "CapsuleView", 0);
+        if (v != null) {
+            return v;
+        }
+        return byId(root, "seeding_card_container");
+    }
+
+    private static View findByClass(View v, String needle, int depth) {
+        if (v == null || depth > 10) {
+            return null;
+        }
+        if (v.getClass().getName().contains(needle)) {
+            return v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View r = findByClass(g.getChildAt(i), needle, depth + 1);
+                if (r != null) {
+                    return r;
+                }
+            }
+        }
+        return null;
+    }
+
     // ---------------- 挂载 / 卸载 ----------------
 
     static void attach(ViewGroup root) {
@@ -214,12 +274,28 @@ final class PowerText implements Runnable {
                 container.addView(tvTemp, idx + 1, lp);
             }
 
+            View dot = null;
+            if (overlay) {
+                dot = makeDot(ctx);
+                FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(1, 1);
+                dlp.gravity = Gravity.TOP | Gravity.START;
+                root.addView(dot, dlp);
+            }
+
             sInstance = new PowerText(root, ctx, clock instanceof TextView ? (TextView) clock : null,
                     tv, tvTemp, anchor, container, overlay);
             sInstance.mClockHost = clockHosts;
             sInstance.mNotifView = notifHosts;
             sInstance.mBatteryView = batteryHosts;
             sInstance.mSignalView = signalHosts;
+            sInstance.mDot = dot;
+            sInstance.mDotAnchor = findCapsule(root);
+            XposedBridge.log(TAG + " dot anchor="
+                    + (sInstance.mDotAnchor == null ? "null"
+                    : sInstance.mDotAnchor.getClass().getSimpleName()));
+            if (DOT_DUMP && sInstance.mDotAnchor != null) {
+                dumpTree(sInstance.mDotAnchor, 0);
+            }
             // 参照物优先取电池、信号这类「多任务栏呼出时一定会一起消失」的原生图标。
             // 时钟不行：锁屏上时钟本来就是藏起来的。
             sInstance.mRefView = firstOr(sInstance.mBatteryView, sInstance.mSignalView, clockHosts);
@@ -260,6 +336,7 @@ final class PowerText implements Runnable {
                 public boolean onPreDraw() {
                     try {
                         syncRefAlpha();
+                        syncDot(mLastCfg);
                     } catch (Throwable ignored) {
                     }
                     return true;
@@ -309,6 +386,9 @@ final class PowerText implements Runnable {
         mRefAlpha = a;
         mView.setAlpha(a);
         mTempView.setAlpha(a);
+        if (mDot != null) {
+            mDot.setAlpha(a);
+        }
     }
 
     /** 透明度不会从父布局自动继承到子 view 的 getAlpha()，要自己把祖先链乘一遍。 */
@@ -409,6 +489,15 @@ final class PowerText implements Runnable {
         }
         disableClip();
         installAlphaBridge();
+        if (DOT_DUMP) {
+            mMain.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    XposedBridge.log(TAG + " dot dump later:");
+                    dumpTree(mDotAnchor, 0);
+                }
+            }, 6000L);
+        }
         Handler h = mBg;
         if (h != null) {
             h.post(this);
@@ -465,6 +554,13 @@ final class PowerText implements Runnable {
             if (p2 instanceof ViewGroup) {
                 ((ViewGroup) p2).removeView(mTempView);
             }
+            if (mDot != null) {
+                ViewParent p3 = mDot.getParent();
+                if (p3 instanceof ViewGroup) {
+                    ((ViewGroup) p3).removeView(mDot);
+                }
+                mDot = null;
+            }
         } catch (Throwable ignored) {
         }
         XposedBridge.log(TAG + " power detached");
@@ -473,6 +569,7 @@ final class PowerText implements Runnable {
     /** 整条祖先链都不裁剪，文字才能被拖出原来那一小块。 */
     private void disableClip() {
         relaxClipFor(mView);
+        relaxClipFor(mDot);
         relaxClipForAll(mClockHost);
         relaxClipForAll(mNotifView);
         relaxClipForAll(mBatteryView);
@@ -712,6 +809,10 @@ final class PowerText implements Runnable {
     }
 
     private void applyOffsets(Config.Snapshot cfg) {
+        if (cfg == null) {
+            return;
+        }
+        mLastCfg = cfg;
         // 状态栏原生元素：时间 / 通知图标 / 电池 / 信号，各自独立偏移
         applyAll(mClockHost, cfg.clockDx, cfg.clockDy);
         applyAll(mNotifView, cfg.notifDx, cfg.notifDy);
@@ -743,7 +844,86 @@ final class PowerText implements Runnable {
             XposedBridge.log(TAG + " off base=" + base + " px=" + x + " tbase=" + tempBase
                     + " tx=" + tx + " w=" + mView.getWidth() + " tw=" + mTempView.getWidth());
         }
+        syncDot(cfg);
     }
+
+    /**
+     * 小米超级岛式的小圆点：贴在流体云胶囊右边缘，直径跟胶囊同高。
+     * 胶囊每次展开/收起/换位置都会动，所以这里也挂在 onPreDraw 里逐帧对位，
+     * 但只在坐标变化超过半像素时才写，steady 状态下几乎不花钱。
+     */
+    private void syncDot(Config.Snapshot cfg) {
+        View dot = mDot;
+        if (dot == null) {
+            return;
+        }
+        if (cfg == null) {
+            cfg = mLastCfg;
+        }
+        if (cfg == null) {
+            return;
+        }
+        if (!cfg.dotOn) {
+            if (dot.getVisibility() != View.GONE) {
+                dot.setVisibility(View.GONE);
+            }
+            return;
+        }
+        View cap = mDotAnchor;
+        int rootW = mRoot.getWidth();
+        // 挂载时插件可能还没建视图，那时会退回到铺满整条状态栏的外壳；一旦量到外壳尺寸就重新找一次。
+        boolean shell = cap == null || cap.getWindowToken() == null
+                || (rootW > 0 && cap.getWidth() >= rootW);
+        if (shell) {
+            View better = findCapsule(mRoot);
+            if (better != null) {
+                cap = better;
+            }
+            mDotAnchor = cap;
+        }
+        if (cap == null || !cap.isShown() || cap.getWidth() <= 0 || cap.getHeight() <= 0) {
+            if (dot.getVisibility() != View.GONE) {
+                dot.setVisibility(View.GONE);
+            }
+            return;
+        }
+        // CapsuleView 本身带上下留白，直接等高会比胶囊实心部分大一圈，按 0.8 缩一下正好。
+        int size = Math.round(cap.getHeight() * 0.8f);
+        int minSize = Math.round(10f * mDensity);
+        if (size < minSize) {
+            size = minSize;
+        }
+        if (size != mDotSize) {
+            mDotSize = size;
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            dot.setLayoutParams(lp);
+        }
+        mRoot.getLocationOnScreen(mLoc);
+        cap.getLocationOnScreen(mLoc2);
+        float x = mLoc2[0] - mLoc[0] + cap.getWidth() + DOT_GAP_DP * mDensity + cfg.dotDx * mDensity;
+        float y = mLoc2[1] - mLoc[1] + (cap.getHeight() - size) / 2f + cfg.dotDy * mDensity;
+        if (Math.abs(dot.getTranslationX() - x) > 0.5f) {
+            dot.setTranslationX(x);
+        }
+        if (Math.abs(dot.getTranslationY() - y) > 0.5f) {
+            dot.setTranslationY(y);
+        }
+        float a = mRefAlpha;
+        if (Math.abs(dot.getAlpha() - a) > 0.004f) {
+            dot.setAlpha(a);
+        }
+        if (dot.getVisibility() != View.VISIBLE) {
+            dot.setVisibility(View.VISIBLE);
+            if (mDotLog > 0) {
+                mDotLog--;
+                XposedBridge.log(TAG + " dot on " + size + "px at " + x + "," + y
+                        + " cap=" + cap.getWidth() + "x" + cap.getHeight());
+            }
+        }
+    }
+
+    private int mDotLog = 5;
 
     private void applyAll(java.util.List<View> list, float dxDp, float dyDp) {
         if (list == null || list.isEmpty()) {

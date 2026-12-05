@@ -32,6 +32,8 @@ public final class Config {
     /** 报警阈值：功率按绝对值比较（W×10），温度按数值（℃×10）；0 表示不启用。 */
     public static final String KEY_POWER_THR = "ufop_power_thr";
     public static final String KEY_TEMP_THR = "ufop_temp_thr";
+    /** 小米超级岛式小圆点：在流体云胶囊右侧画一个小圆，可单独调位置。 */
+    public static final String KEY_DOT_ON = "ufop_dot_on";
 
     /**
      * 默认阈值。功率 4.0 W：本机实测息屏/待机 0.3～1 W、刷信息流 1～3 W、视频 2～3.5 W，
@@ -42,7 +44,7 @@ public final class Config {
     public static final int DEFAULT_TEMP_THR = 400;
 
     /** 状态栏里其它元素的偏移，键名统一 ufop_pos_<元素>_x/_y。 */
-    public static final String[] ELEMENTS = {"clock", "notif", "battery", "signal", "power", "temp"};
+    public static final String[] ELEMENTS = {"clock", "notif", "battery", "signal", "power", "temp", "dot"};
 
     public static String offsetKey(String element, boolean xAxis) {
         if ("power".equals(element)) {
@@ -85,6 +87,10 @@ public final class Config {
         /** >0 才生效：功率按绝对值比、温度按数值比，超过就标红。 */
         public float powerThr;
         public float tempThr;
+        /** 流体云右侧的小圆点。 */
+        public boolean dotOn;
+        public float dotDx;
+        public float dotDy;
     }
 
     private static long sLastRead = 0L;
@@ -157,6 +163,9 @@ public final class Config {
         s.signalDy = getInt(ctx, offsetKey("signal", false), 0) / 10f;
         s.powerThr = getInt(ctx, KEY_POWER_THR, DEFAULT_POWER_THR) / 10f;
         s.tempThr = getInt(ctx, KEY_TEMP_THR, DEFAULT_TEMP_THR) / 10f;
+        s.dotOn = getInt(ctx, KEY_DOT_ON, 0) != 0;
+        s.dotDx = getInt(ctx, offsetKey("dot", true), 0) / 10f;
+        s.dotDy = getInt(ctx, offsetKey("dot", false), 0) / 10f;
         if (sOverride >= 0 && now - sOverrideAt < OVERRIDE_TTL_MS) {
             s.hideEars = sOverride == 1;
         }
@@ -229,6 +238,15 @@ public final class Config {
     public static void setPowerTemp(Context ctx, boolean value) {
         putInt(ctx, KEY_POWER_TEMP, value ? 1 : 0);
         CfgProvider.writeBool(ctx, CfgProvider.KEY_TEMP, value);
+        notifyChanged(ctx);
+    }
+
+    public static boolean readDotOn(Context ctx) {
+        return getInt(ctx, KEY_DOT_ON, 0) != 0;
+    }
+
+    public static void setDotOn(Context ctx, boolean value) {
+        putInt(ctx, KEY_DOT_ON, value ? 1 : 0);
         notifyChanged(ctx);
     }
 

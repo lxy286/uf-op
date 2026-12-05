@@ -35,9 +35,9 @@
 
 ### 位置怎么调
 
-App 里有「状态栏」分组 →「位置微调」卡片：先点一个元素（时间 / 通知图标 / 电池 / 信号 / 功率 / 温度），再用卡片里那条「上下」和那条「左右」滑杆调它。拖动时状态栏里的东西立刻跟着动，靠的是 `Settings.Global` 写入 + 一条 `com.ufop.CFG` 广播直接把 SystemUI 叫醒重画，不用重启系统界面。
+App 里有「状态栏」分组 →「位置微调」卡片：先点一个元素（时间 / 通知图标 / 电池 / 信号 / 功率 / 温度 / 小圆点），再用卡片里那条「上下」和那条「左右」滑杆调它。拖动时状态栏里的东西立刻跟着动，靠的是 `Settings.Global` 写入 + 一条 `com.ufop.CFG` 广播直接把 SystemUI 叫醒重画，不用重启系统界面。
 
-六个元素各存各的偏移、互不牵连：功率和温度是两个独立的 `TextView`，四个状态栏原生元素是直接对 `clock_for_fake`、`notification_icon_area`、`battery`、`statusIcons` 这几个 view 设 `translationX/Y`（1.19 起）。温度基准是「时钟右缘 + 固定 50dp」，不按功率视图宽度算，否则调功率时温度会跟着走（1.18 之前的 bug）。
+七个元素各存各的偏移、互不牵连：功率和温度是两个独立的 `TextView`，四个状态栏原生元素是直接对 `clock_for_fake`、`notification_icon_area`、`battery`、`statusIcons` 这几个 view 设 `translationX/Y`（1.19 起）。温度基准是「时钟右缘 + 固定 50dp」，不按功率视图宽度算，否则调功率时温度会跟着走（1.18 之前的 bug）。
 
 功率/温度文字的横坐标基准按**未平移的布局坐标**算，所以挪「时间」不会把功耗文字一起带走。
 
@@ -67,6 +67,16 @@ App 里有「状态栏」分组 →「位置微调」卡片：先点一个元素
 
 时钟不能当参照：锁屏上它本来就是藏起来的。
 
+### 小米超级岛小圆点（1.21.0 新增）
+
+流体云胶囊右侧补一个纯黑实心圆，直径取胶囊高度的 0.8 倍、垂直居中、间距 5dp，凑成 HyperOS 那种「一长一圆」的双岛观感。
+
+- 锚点是插件里的 `capsule_view`（`CapsuleView`），不是铺满整条状态栏的 `seedling_card_container`——拿后者当锚点会把圆点甩到屏幕外（1440×160 的外壳）
+- 胶囊每次展开/收起宽度都会变，所以位置也在 `OnPreDrawListener` 里逐帧对位，只在坐标变化超过半像素时才写
+- 没有流体云时（`capsule_view` 宽高为 0 或不可见）圆点自动隐藏；跟状态栏原生图标共用同一套 alpha，多任务栏呼出时一起淡掉
+- 位置独立：`ufop_pos_dot_x` / `_y`，在「位置微调 → 小圆点」里用两条滑杆调，和另外六个元素互不牵连
+- 只画形状，不接管第二路任务：OS々 的「右侧圆胶囊」是能单独绑定任务、独立展开卡片的，那部分要 hook OPPO 的胶囊插件内部逻辑，本模块没做
+
 ### 数据从哪来
 
 优先 `BatteryManager.BATTERY_PROPERTY_CURRENT_NOW`，拿不到再退回 `/sys/class/power_supply/battery/current_now`。
@@ -93,6 +103,8 @@ App 里有「状态栏」分组 →「位置微调」卡片：先点一个元素
 | `ufop_pos_signal_x` / `_y` | 信号/WiFi 图标的偏移 |
 | `ufop_power_thr` | 功率报警阈值，W×10 的整数，0 = 关闭 |
 | `ufop_temp_thr` | 温度报警阈值，℃×10 的整数，0 = 关闭 |
+| `ufop_dot_on` | 超级岛小圆点开关 |
+| `ufop_pos_dot_x` / `_y` | 小圆点相对胶囊右缘的偏移，单位同上 |
 | `ufop_hide_ears` | 隐藏弧线（旧功能） |
 
 SystemUI 侧读 `Settings.Global` 不需要权限，App 侧写入需要 `WRITE_SECURE_SETTINGS`（已 grant）。原来的 ContentProvider 通道被 ColorOS 的 `OplusAppStartupManager` 拦了（`prevent start com.ufop ... by contentprovider com.android.systemui`），只留作兜底。

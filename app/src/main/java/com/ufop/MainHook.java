@@ -50,7 +50,7 @@ public class MainHook implements IXposedHookLoadPackage {
         hookAppContext();
         hookDraw();
         hookStatusBarPower(lp.classLoader);
-        XposedBridge.log(TAG + " 1.20.2 loaded"); android.util.Log.i("ufop", "1.20.2 loaded");
+        XposedBridge.log(TAG + " 1.21.0 loaded"); android.util.Log.i("ufop", "1.21.0 loaded");
     }
 
     private static void hookAppContext() {

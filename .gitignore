@@ -8,3 +8,7 @@ _work/
 
 # 调试截图（本地验证用）
 /*.png
+
+/apkchk/
+/*.py
+/dr*.xml

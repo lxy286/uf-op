@@ -38,8 +38,8 @@ public class MainActivity extends Activity {
     private static final int MIN_Y = -16;
     private static final int MAX_Y = 10;
 
-    private static final String[] ELEM_KEYS = {"clock", "notif", "battery", "signal", "power", "temp"};
-    private static final String[] ELEM_LABELS = {"时间", "通知图标", "电池", "信号", "功率", "温度"};
+    private static final String[] ELEM_KEYS = {"clock", "notif", "battery", "signal", "power", "temp", "dot"};
+    private static final String[] ELEM_LABELS = {"时间", "通知图标", "电池", "信号", "功率", "温度", "小圆点"};
 
     private String mElem = "power";
     private Slider mSX;
@@ -211,13 +211,23 @@ public class MainActivity extends Activity {
                     }
                 });
 
+        addSwitchCard(root, "小米超级岛小圆点",
+                "在流体云胶囊右侧补一个小圆点，直径跟胶囊同高、颜色同为纯黑，凑成小米超级岛那种「一长一圆」的观感。"
+                        + "只在流体云出现时显示，跟原生图标一起淡出；位置可以在下面「位置微调 → 小圆点」里单独拖。",
+                Config.readDotOn(this), new BoolSink() {
+                    @Override
+                    public void accept(boolean v) {
+                        Config.setDotOn(MainActivity.this, v);
+                    }
+                });
+
         root.addView(buildThresholdCard(), marginParams(dp(12), 0));
 
         root.addView(buildPositionCard(), marginParams(dp(12), 0));
 
         TextView powerHint = new TextView(this);
-        powerHint.setText("时间、通知图标、电池、信号这四个是状态栏原生元素，功率和温度是模块自己画的两段文字，"
-                + "六者各自存偏移、互不牵连。改错了点卡片里的「重置当前」或「全部重置」。");
+        powerHint.setText("时间、通知图标、电池、信号这四个是状态栏原生元素，功率、温度是模块自己画的两段文字，"
+                + "小圆点是模块在流体云旁边补的一个圆——七者各自存偏移、互不牵连。改错了点卡片里的「重置当前」或「全部重置」。");
         powerHint.setTextColor(COLOR_HINT);
         powerHint.setTextSize(12f);
         powerHint.setLineSpacing(dp(3), 1f);
@@ -421,6 +431,15 @@ public class MainActivity extends Activity {
             chipLp.leftMargin = gap;
             chipLp.rightMargin = gap;
             row.addView(chip, chipLp);
+        }
+        // 最后一行没排满就用空位占住，免得单选一个 chip 被拉成整行宽
+        int rest = ELEM_KEYS.length % 3;
+        if (rest != 0 && row != null) {
+            for (int i = rest; i < 3; i++) {
+                View spacer = new View(this);
+                row.addView(spacer, new LinearLayout.LayoutParams(
+                        0, dp(1), 1f));
+            }
         }
         card.addView(selector, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
