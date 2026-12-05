@@ -33,6 +33,14 @@ public final class Config {
     public static final String KEY_POWER_THR = "ufop_power_thr";
     public static final String KEY_TEMP_THR = "ufop_temp_thr";
 
+    /**
+     * 默认阈值。功率 4.0 W：本机实测息屏/待机 0.3～1 W、刷信息流 1～3 W、视频 2～3.5 W，
+     * 4 W 往上是游戏、导航、热点这类真的费电的场景。温度 40.0 ℃：电池在 30～38 ℃ 属正常，
+     * 40 以上开始有明显发热，是「该歇一下」的信号。两个都可以在 App 里改，滑到最左即关闭。
+     */
+    public static final int DEFAULT_POWER_THR = 40;
+    public static final int DEFAULT_TEMP_THR = 400;
+
     /** 状态栏里其它元素的偏移，键名统一 ufop_pos_<元素>_x/_y。 */
     public static final String[] ELEMENTS = {"clock", "notif", "battery", "signal", "power", "temp"};
 
@@ -147,8 +155,8 @@ public final class Config {
         s.batteryDy = getInt(ctx, offsetKey("battery", false), 0) / 10f;
         s.signalDx = getInt(ctx, offsetKey("signal", true), 0) / 10f;
         s.signalDy = getInt(ctx, offsetKey("signal", false), 0) / 10f;
-        s.powerThr = getInt(ctx, KEY_POWER_THR, 0) / 10f;
-        s.tempThr = getInt(ctx, KEY_TEMP_THR, 0) / 10f;
+        s.powerThr = getInt(ctx, KEY_POWER_THR, DEFAULT_POWER_THR) / 10f;
+        s.tempThr = getInt(ctx, KEY_TEMP_THR, DEFAULT_TEMP_THR) / 10f;
         if (sOverride >= 0 && now - sOverrideAt < OVERRIDE_TTL_MS) {
             s.hideEars = sOverride == 1;
         }
@@ -244,11 +252,11 @@ public final class Config {
 
     /** 阈值都是 dp×10 的同款整数存储，App 侧拿到的是 0.1 精度的浮点。 */
     public static float readPowerThr(Context ctx) {
-        return getInt(ctx, KEY_POWER_THR, 0) / 10f;
+        return getInt(ctx, KEY_POWER_THR, DEFAULT_POWER_THR) / 10f;
     }
 
     public static float readTempThr(Context ctx) {
-        return getInt(ctx, KEY_TEMP_THR, 0) / 10f;
+        return getInt(ctx, KEY_TEMP_THR, DEFAULT_TEMP_THR) / 10f;
     }
 
     public static void setPowerThr(Context ctx, float watts) {
