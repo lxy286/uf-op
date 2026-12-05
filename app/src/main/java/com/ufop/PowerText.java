@@ -271,6 +271,17 @@ final class PowerText implements Runnable {
         mThread = new HandlerThread("ufop-power");
         mThread.start();
         mBg = new Handler(mThread.getLooper());
+        // 亮屏/息屏广播只在状态变化时才来；SystemUI 重启时屏幕可能一直是亮的，
+        // 那样永远收不到 SCREEN_ON，字段停在默认值上就会一直按息屏节流跑，文字再也不出来。
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager)
+                    mCtx.getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                mScreenOn = pm.isInteractive();
+            }
+            XposedBridge.log(TAG + " power screen init=" + mScreenOn);
+        } catch (Throwable ignored) {
+        }
         try {
             mRx = new BroadcastReceiver() {
                 @Override
@@ -429,6 +440,10 @@ final class PowerText implements Runnable {
         try {
             if (!mScreenOn) {
                 delay = TICK_IDLE_MS;
+                if (mDbgLeft > 0) {
+                    mDbgLeft--;
+                    XposedBridge.log(TAG + " tick idle, screen off");
+                }
             } else {
                 Config.Snapshot cfg = Config.snapshot(mCtx);
                 mMain.post(new Sync(cfg));
@@ -445,20 +460,43 @@ final class PowerText implements Runnable {
                     }
                     String text = formatWatts(smooth(s.watts));
                     String tempText = cfg.powerTemp ? formatTemp(s.tempC) : "";
+                    if (mDbgLeft > 0) {
+                        mDbgLeft--;
+                        XposedBridge.log(TAG + " tick on=" + cfg.powerOn + " txt='" + text
+                                + "' temp='" + tempText + "' vis=" + mView.getVisibility()
+                                + " base=" + (mOverlay ? anchorX() : 0f));
+                    }
                     if (text.length() == 0) {
                         mMain.post(mHide);
+                        mPostedText = "";
+                        mPostedTemp = "";
+                        mSkipStreak = 0;
+                    } else if (text.equals(mPostedText) && tempText.equals(mPostedTemp)
+                            && mSkipStreak < 10) {
+                        // 数字没变就别惊动主线程了。连续跳过 10 次强制刷一次，防止
+                        // 明暗主题切换这类「文字没变但颜色变了」的情况一直不更新。
+                        mSkipStreak++;
                     } else {
+                        mSkipStreak = 0;
+                        mPostedText = text;
+                        mPostedTemp = tempText;
                         mMain.post(new Apply(text, tempText, cfg));
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " tick err " + t);
         }
         Handler h = mBg;
         if (h != null && !mDead) {
             h.postDelayed(this, delay);
         }
     }
+
+    private String mPostedText = "";
+    private String mPostedTemp = "";
+    private int mSkipStreak;
+    private int mDbgLeft = 3;
 
     private final class Sync implements Runnable {
         private final Config.Snapshot mCfg;
@@ -470,7 +508,11 @@ final class PowerText implements Runnable {
         @Override
         public void run() {
             if (!mDead) {
-                applyOffsets(mCfg);
+                try {
+                    applyOffsets(mCfg);
+                } catch (Throwable t) {
+                    XposedBridge.log(TAG + " sync err " + t);
+                }
             }
         }
     }
@@ -519,7 +561,11 @@ final class PowerText implements Runnable {
                     mView.setTextColor(color);
                     mTempView.setTextColor(color);
                 }
-                applyOffsets(mCfg);
+                try {
+                    applyOffsets(mCfg);
+                } catch (Throwable t) {
+                    XposedBridge.log(TAG + " offset err " + t);
+                }
                 if (mView.getVisibility() != View.VISIBLE) {
                     mView.setVisibility(View.VISIBLE);
                 }
@@ -527,7 +573,8 @@ final class PowerText implements Runnable {
                 if (mTempView.getVisibility() != wantTemp) {
                     mTempView.setVisibility(wantTemp);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + " apply err " + t);
             }
         }
     }
@@ -611,14 +658,16 @@ final class PowerText implements Runnable {
     /** 文字默认该出现的横坐标：时钟（或它的占位槽）右边，换成当前窗口内的像素。 */
     private float anchorX() {
         View ref = mAnchor;
-        if (ref == null || ref.getWidth() <= 0) {
+        float left = ref != null && ref.getWidth() > 0 ? rawLeft(ref) : -1f;
+        if (left < 0f && mClock != null && mClock.getWidth() > 0) {
             ref = mClock;
+            left = rawLeft(ref);
         }
-        if (ref != null && ref.getWidth() > 0) {
-            return rawLeft(ref) + ref.getWidth() + 6f * mDensity;
-        }
-        if (mContainer != null) {
-            return rawLeft(mContainer) + 8f * mDensity;
+        int rootW = mRoot != null ? mRoot.getWidth() : 0;
+        // 锁屏上状态栏的时钟是藏起来的，那个占位槽会被挤到屏幕右半边去，
+        // 照它算基准会把功耗文字糊到电池和信号上，所以就退回贴左边的默认位置。
+        if (left >= 0f && (rootW <= 0 || left < rootW * 0.5f)) {
+            return left + ref.getWidth() + 6f * mDensity;
         }
         return 8f * mDensity;
     }

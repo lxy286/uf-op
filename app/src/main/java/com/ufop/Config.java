@@ -46,7 +46,12 @@ public final class Config {
     /** 默认开启：装它就是为了去掉那两条线。 */
     public static final boolean DEFAULT_HIDE_EARS = true;
 
-    private static final long CACHE_MS = 300L;
+    /**
+     * 配置缓存时长。原来只有 300ms，意味着每 300ms 就要把 10 个 Settings.Global 键重新读一遍
+     * （每个键都是一次跨进程查询）；而 View.draw 的钩子每次绘制都会问一次 hideEars，
+     * 真正掏钱的其实是这个。广播通道会主动把缓存置脏，所以缓存调长不影响「改了就生效」。
+     */
+    private static final long CACHE_MS = 6000L;
     private static final long OVERRIDE_TTL_MS = 60000L;
 
     /** SystemUI 侧的一份配置快照。 */
