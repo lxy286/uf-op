@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
     private final java.util.HashMap<String, TextView> mChipViews =
             new java.util.HashMap<String, TextView>();
     private long mLastCommit;
+    private long mLastThrCommit;
 
     /** 一条滑杆 + 它右上角那个数值文字。 */
     private static final class Slider {
@@ -210,6 +211,8 @@ public class MainActivity extends Activity {
                     }
                 });
 
+        root.addView(buildThresholdCard(), marginParams(dp(12), 0));
+
         root.addView(buildPositionCard(), marginParams(dp(12), 0));
 
         TextView powerHint = new TextView(this);
@@ -284,6 +287,89 @@ public class MainActivity extends Activity {
 
         root.addView(card, marginParams(dp(0), dp(12)));
         return sw;
+    }
+
+    /** 超阈值变红：功率、温度各一个阈值，0 表示不启用。 */
+    private View buildThresholdCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(COLOR_CARD);
+        bg.setCornerRadius(dp(26));
+        card.setBackground(bg);
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+
+        TextView t = new TextView(this);
+        t.setText("超阈值变红");
+        t.setTextColor(COLOR_TITLE);
+        t.setTextSize(19f);
+        t.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        t.setIncludeFontPadding(false);
+
+        TextView d = new TextView(this);
+        d.setText("数值爬过阈值就把那个数字标红，另一个不受影响。功率按绝对值算——放电是负数，"
+                + "-5.0 W 同样算 5.0 W 超标；温度直接比数值。滑到最左（关闭）即恢复跟随系统字色。");
+        d.setTextColor(COLOR_SUB);
+        d.setTextSize(14f);
+        d.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = dp(6);
+        card.addView(t);
+        card.addView(d, dLp);
+
+        int powThr = Math.round(Config.readPowerThr(this) * 10f);
+        int tempThr = Math.round(Config.readTempThr(this) * 10f);
+        buildThrSlider(card, "功率阈值", 0, 200, powThr, true);
+        buildThrSlider(card, "温度阈值", 0, 800, tempThr, false);
+
+        TextView hint = new TextView(this);
+        hint.setText("范围：功率 0～20.0 W、温度 0～80.0 ℃，精度 0.1。拖动时状态栏立刻重算颜色，不用重启系统界面。");
+        hint.setTextColor(COLOR_HINT);
+        hint.setTextSize(12f);
+        hint.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintLp.topMargin = dp(14);
+        card.addView(hint, hintLp);
+        return card;
+    }
+
+    private void buildThrSlider(LinearLayout parent, String label, int min, int max, int value,
+                                final boolean power) {
+        final Slider s = new Slider();
+        s.value = buildBarRow(parent, label, dp(16));
+        s.bar = new PositionBar(this);
+        s.bar.configure(min, max, value);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        lp.topMargin = dp(2);
+        parent.addView(s.bar, lp);
+        s.value.setText(thrText(power, value));
+        s.bar.setListener(new PositionBar.Listener() {
+            @Override
+            public void onChanged(int v, boolean finished) {
+                s.value.setText(thrText(power, v));
+                long now = android.os.SystemClock.uptimeMillis();
+                if (!finished && now - mLastThrCommit < 50) {
+                    return;
+                }
+                mLastThrCommit = now;
+                if (power) {
+                    Config.setPowerThr(MainActivity.this, v / 10f);
+                } else {
+                    Config.setTempThr(MainActivity.this, v / 10f);
+                }
+            }
+        });
+    }
+
+    private String thrText(boolean power, int raw) {
+        if (raw <= 0) {
+            return "关闭";
+        }
+        return power ? String.format(Locale.US, "%.1f W", Float.valueOf(raw / 10f))
+                : String.format(Locale.US, "%.1f℃", Float.valueOf(raw / 10f));
     }
 
     private View buildPositionCard() {

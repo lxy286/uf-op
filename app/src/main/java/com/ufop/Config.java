@@ -29,6 +29,9 @@ public final class Config {
     public static final String KEY_POWER_DY = "ufop_power_dy";
     public static final String KEY_TEMP_DX = "ufop_temp_dx";
     public static final String KEY_TEMP_DY = "ufop_temp_dy";
+    /** 报警阈值：功率按绝对值比较（W×10），温度按数值（℃×10）；0 表示不启用。 */
+    public static final String KEY_POWER_THR = "ufop_power_thr";
+    public static final String KEY_TEMP_THR = "ufop_temp_thr";
 
     /** 状态栏里其它元素的偏移，键名统一 ufop_pos_<元素>_x/_y。 */
     public static final String[] ELEMENTS = {"clock", "notif", "battery", "signal", "power", "temp"};
@@ -71,6 +74,9 @@ public final class Config {
         public float batteryDy;
         public float signalDx;
         public float signalDy;
+        /** >0 才生效：功率按绝对值比、温度按数值比，超过就标红。 */
+        public float powerThr;
+        public float tempThr;
     }
 
     private static long sLastRead = 0L;
@@ -141,6 +147,8 @@ public final class Config {
         s.batteryDy = getInt(ctx, offsetKey("battery", false), 0) / 10f;
         s.signalDx = getInt(ctx, offsetKey("signal", true), 0) / 10f;
         s.signalDy = getInt(ctx, offsetKey("signal", false), 0) / 10f;
+        s.powerThr = getInt(ctx, KEY_POWER_THR, 0) / 10f;
+        s.tempThr = getInt(ctx, KEY_TEMP_THR, 0) / 10f;
         if (sOverride >= 0 && now - sOverrideAt < OVERRIDE_TTL_MS) {
             s.hideEars = sOverride == 1;
         }
@@ -232,6 +240,25 @@ public final class Config {
 
     public static float readOffset(Context ctx, String element, boolean xAxis) {
         return getInt(ctx, offsetKey(element, xAxis), 0) / 10f;
+    }
+
+    /** 阈值都是 dp×10 的同款整数存储，App 侧拿到的是 0.1 精度的浮点。 */
+    public static float readPowerThr(Context ctx) {
+        return getInt(ctx, KEY_POWER_THR, 0) / 10f;
+    }
+
+    public static float readTempThr(Context ctx) {
+        return getInt(ctx, KEY_TEMP_THR, 0) / 10f;
+    }
+
+    public static void setPowerThr(Context ctx, float watts) {
+        putInt(ctx, KEY_POWER_THR, Math.max(0, Math.round(watts * 10f)));
+        notifyChanged(ctx);
+    }
+
+    public static void setTempThr(Context ctx, float c) {
+        putInt(ctx, KEY_TEMP_THR, Math.max(0, Math.round(c * 10f)));
+        notifyChanged(ctx);
     }
 
     public static void setOffset(Context ctx, String element, float dx, float dy) {

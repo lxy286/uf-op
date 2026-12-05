@@ -36,6 +36,8 @@ final class PowerText implements Runnable {
     private static final String TAG = "ufop";
     private static final long TICK_MS = 1200L;
     private static final long TICK_IDLE_MS = 5000L;
+    /** 超阈值时的字色，跟系统里那一套警告红接近。 */
+    private static final int COLOR_ALERT = 0xFFFF3B30;
     /** 温度相对功率默认位置的固定间距（dp），不是跟着功率视图宽度算的。 */
     private static final float DEFAULT_TEMP_GAP = 50f;
     private static final boolean DBG = false;
@@ -458,12 +460,20 @@ final class PowerText implements Runnable {
                                 + " w=" + s.watts + " t=" + s.tempC
                                 + " raw=" + s.rawCurrent + "/" + s.rawVoltage);
                     }
-                    String text = formatWatts(smooth(s.watts));
+                    float watts = smooth(s.watts);
+                    String text = formatWatts(watts);
                     String tempText = cfg.powerTemp ? formatTemp(s.tempC) : "";
+                    // 阈值判定放在后台线程算好，主线程只负责照着上色。
+                    // 功率带符号（放电为负），比的是绝对值，否则 -5W 永远不超标。
+                    boolean powAlert = cfg.powerThr > 0f && Math.abs(watts) >= cfg.powerThr;
+                    boolean tempAlert = cfg.tempThr > 0f && !Float.isNaN(s.tempC)
+                            && s.tempC >= cfg.tempThr;
                     if (mDbgLeft > 0) {
                         mDbgLeft--;
                         XposedBridge.log(TAG + " tick on=" + cfg.powerOn + " txt='" + text
                                 + "' temp='" + tempText + "' vis=" + mView.getVisibility()
+                                + " thr=" + cfg.powerThr + "/" + cfg.tempThr
+                                + " alert=" + powAlert + "/" + tempAlert
                                 + " base=" + (mOverlay ? anchorX() : 0f));
                     }
                     if (text.length() == 0) {
@@ -472,15 +482,19 @@ final class PowerText implements Runnable {
                         mPostedTemp = "";
                         mSkipStreak = 0;
                     } else if (text.equals(mPostedText) && tempText.equals(mPostedTemp)
+                            && powAlert == mPostedPowAlert && tempAlert == mPostedTempAlert
                             && mSkipStreak < 10) {
                         // 数字没变就别惊动主线程了。连续跳过 10 次强制刷一次，防止
                         // 明暗主题切换这类「文字没变但颜色变了」的情况一直不更新。
+                        // 阈值状态变化必须单独算一次「变了」，否则跨越阈值后要等十来秒才变红。
                         mSkipStreak++;
                     } else {
                         mSkipStreak = 0;
                         mPostedText = text;
                         mPostedTemp = tempText;
-                        mMain.post(new Apply(text, tempText, cfg));
+                        mPostedPowAlert = powAlert;
+                        mPostedTempAlert = tempAlert;
+                        mMain.post(new Apply(text, tempText, cfg, powAlert, tempAlert));
                     }
                 }
             }
@@ -495,6 +509,8 @@ final class PowerText implements Runnable {
 
     private String mPostedText = "";
     private String mPostedTemp = "";
+    private boolean mPostedPowAlert;
+    private boolean mPostedTempAlert;
     private int mSkipStreak;
     private int mDbgLeft = 3;
 
@@ -536,11 +552,16 @@ final class PowerText implements Runnable {
         private final String mText;
         private final String mTempText;
         private final Config.Snapshot mCfg;
+        private final boolean mPowAlert;
+        private final boolean mTempAlert;
 
-        Apply(String text, String tempText, Config.Snapshot cfg) {
+        Apply(String text, String tempText, Config.Snapshot cfg, boolean powAlert,
+              boolean tempAlert) {
             mText = text;
             mTempText = tempText;
             mCfg = cfg;
+            mPowAlert = powAlert;
+            mTempAlert = tempAlert;
         }
 
         @Override
@@ -555,11 +576,17 @@ final class PowerText implements Runnable {
                 if (!mTempText.contentEquals(mTempView.getText())) {
                     mTempView.setText(mTempText);
                 }
+                // 原色跟着时钟走（明暗主题会自动变），只有超阈值的那一个换成警告红，
+                // 另一个保持原色——两个数字各有各的阈值，互不牵连。
                 int color = mClock != null ? mClock.getCurrentTextColor() : 0xFFFFFFFF;
-                if (color != mColor) {
-                    mColor = color;
-                    mView.setTextColor(color);
-                    mTempView.setTextColor(color);
+                mColor = color;
+                int powColor = mPowAlert ? COLOR_ALERT : color;
+                if (mView.getCurrentTextColor() != powColor) {
+                    mView.setTextColor(powColor);
+                }
+                int tempColor = mTempAlert ? COLOR_ALERT : color;
+                if (mTempView.getCurrentTextColor() != tempColor) {
+                    mTempView.setTextColor(tempColor);
                 }
                 try {
                     applyOffsets(mCfg);

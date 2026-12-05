@@ -50,6 +50,15 @@ App 里有「状态栏」分组 →「位置微调」卡片：先点一个元素
 
 纵向上限是结构性的：文字是插在状态栏那个窗口里的，`translationY` 一旦越过窗口下边界就会被窗口本身裁掉（不是父布局的 `clipChildren`，那层已经关掉了）。实测 `dy=+16dp` 只剩半截、`+40dp` 完全消失。想真正拖到状态栏以外，得改成在 SystemUI 里另开一个悬浮窗口，这一版没做。
 
+### 超阈值变红（1.20.0 新增）
+
+功率、温度各有一道阈值，任一数字越过自己的阈值就单独变红（`0xFFFF3B30`），另一个仍是跟时钟走的系统字色；滑到最左（关闭）即恢复跟随系统字色。
+
+- 功率比的是**绝对值**：放电是负数，`-5.0 W` 按 `5.0 W` 算，否则放电永远不超标
+- 温度直接比数值
+- 范围：功率 `0～20.0 W`、温度 `0～80.0 ℃`，步进 0.1，0 表示关闭
+- 阈值判定在后台线程算完随文本一起投递给主线程；阈值状态变化本身也算「变了」，不会因为数字没变被「未变不重绘」这条优化拖到十几秒后才变色
+
 ### 数据从哪来
 
 优先 `BatteryManager.BATTERY_PROPERTY_CURRENT_NOW`，拿不到再退回 `/sys/class/power_supply/battery/current_now`。
@@ -74,6 +83,8 @@ App 里有「状态栏」分组 →「位置微调」卡片：先点一个元素
 | `ufop_pos_notif_x` / `_y` | 通知图标区的偏移 |
 | `ufop_pos_battery_x` / `_y` | 电池（含百分比）的偏移 |
 | `ufop_pos_signal_x` / `_y` | 信号/WiFi 图标的偏移 |
+| `ufop_power_thr` | 功率报警阈值，W×10 的整数，0 = 关闭 |
+| `ufop_temp_thr` | 温度报警阈值，℃×10 的整数，0 = 关闭 |
 | `ufop_hide_ears` | 隐藏弧线（旧功能） |
 
 SystemUI 侧读 `Settings.Global` 不需要权限，App 侧写入需要 `WRITE_SECURE_SETTINGS`（已 grant）。原来的 ContentProvider 通道被 ColorOS 的 `OplusAppStartupManager` 拦了（`prevent start com.ufop ... by contentprovider com.android.systemui`），只留作兜底。
