@@ -5,3 +5,6 @@ debug.keystore
 
 _work/
 
+
+# 调试截图（本地验证用）
+/*.png
