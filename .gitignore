@@ -12,3 +12,22 @@ _work/
 /apkchk/
 /*.py
 /dr*.xml
+
+# 本地调试产物
+/mc*.db
+/mc_fix.db
+/qq_avatar.png
+/ui*.png
+/ov*.png
+/ab*.png
+/th*.png
+/bk*.png
+/fn*.png
+/light*.png
+/home*.png
+/rm*.png
+/top*.png
+/push_api.ps1
+/fixpath.py
+/mc*.db-wal
+/mc*.db-shm

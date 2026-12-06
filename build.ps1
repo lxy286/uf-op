@@ -75,9 +75,16 @@ if ($d8Proc.ExitCode -ne 0) { throw 'd8 failed' }
 $dex = Join-Path $dexDir 'classes.dex'
 if (-not (Test-Path $dex)) { throw 'd8 produced no classes.dex' }
 
+Write-Host '== aapt2 compile =='
+$resDir = Join-Path $root 'app\src\main\res'
+$resZip = Join-Path $out 'res.zip'
+$aapt2Args = @('compile', '--dir', $resDir, '-o', $resZip)
+& $aapt2 @aapt2Args
+if ($LASTEXITCODE -ne 0) { throw 'aapt2 compile failed' }
+
 Write-Host '== aapt2 link =='
 & $aapt2 link -o $unsigned -I $androidJar --manifest (Join-Path $root 'app\src\main\AndroidManifest.xml') `
-    -A (Join-Path $root 'app\src\main\assets') --min-sdk-version 34 --target-sdk-version 37
+    $resZip -A (Join-Path $root 'app\src\main\assets') --auto-add-overlay --min-sdk-version 34 --target-sdk-version 37
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 failed' }
 
 Write-Host '== add classes.dex =='

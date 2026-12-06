@@ -50,7 +50,7 @@ public class MainHook implements IXposedHookLoadPackage {
         hookAppContext();
         hookDraw();
         hookStatusBarPower(lp.classLoader);
-        XposedBridge.log(TAG + " 1.21.0 loaded"); android.util.Log.i("ufop", "1.21.0 loaded");
+        XposedBridge.log(TAG + " 1.22.0 loaded"); android.util.Log.i("ufop", "1.22.0 loaded");
     }
 
     private static void hookAppContext() {
@@ -163,10 +163,17 @@ public class MainHook implements IXposedHookLoadPackage {
             BroadcastReceiver r = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
+                    String a = intent == null ? null : intent.getAction();
+                    Status.ping(context);
+                    if ("com.ufop.DBG".equals(a)) {
+                        PowerText.dumpNow();
+                        return;
+                    }
                     Config.onBroadcast(intent);
                 }
             };
             IntentFilter f = new IntentFilter(Config.ACTION);
+            f.addAction("com.ufop.DBG");
             try {
                 Context.class.getMethod("registerReceiver", BroadcastReceiver.class,
                                 IntentFilter.class, int.class)

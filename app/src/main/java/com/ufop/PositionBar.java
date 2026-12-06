@@ -59,6 +59,13 @@ final class PositionBar extends View {
         mListener = l;
     }
 
+    /** 由 Theme.load() 按当前深浅色刷值。 */
+    static int C_TRACK = 0x2EFFFFFF;
+    static int C_ZERO = 0x66FFFFFF;
+    static int C_ACTIVE = 0xFF4C8DFF;
+    static int C_THUMB = 0xFFFFFFFF;
+    static int C_SHADOW = 0x33000000;
+
     private int clamp(int v) {
         return v < mMin ? mMin : (v > mMax ? mMax : v);
     }
@@ -81,7 +88,7 @@ final class PositionBar extends View {
 
         // 轨道
         mPaint.setStyle(Paint.Style.FILL);
-        mPaint.setColor(0x2EFFFFFF);
+        mPaint.setColor(C_TRACK);
         mRect.set(left, cy - mTrackH / 2f, right, cy + mTrackH / 2f);
         canvas.drawRoundRect(mRect, mTrackH / 2f, mTrackH / 2f, mPaint);
 
@@ -89,20 +96,20 @@ final class PositionBar extends View {
         float thumbX = left + span * (mValue - mMin) / (float) (mMax - mMin);
 
         // 中间那条 0 刻度的细线，方便找回默认位置
-        mPaint.setColor(0x66FFFFFF);
+        mPaint.setColor(C_ZERO);
         mPaint.setStrokeWidth(1.5f * mDensity);
         canvas.drawLine(zeroX, cy - mTrackH * 1.3f, zeroX, cy + mTrackH * 1.3f, mPaint);
 
         // 已选段：从 0 刻度画到圆点
-        mPaint.setColor(0xFF4C8DFF);
+        mPaint.setColor(C_ACTIVE);
         mRect.set(Math.min(zeroX, thumbX), cy - mTrackH / 2f,
                 Math.max(zeroX, thumbX), cy + mTrackH / 2f);
         canvas.drawRoundRect(mRect, mTrackH / 2f, mTrackH / 2f, mPaint);
 
         // 圆点
-        mPaint.setColor(0x33000000);
+        mPaint.setColor(C_SHADOW);
         canvas.drawCircle(thumbX, cy + 1f * mDensity, mThumbR, mPaint);
-        mPaint.setColor(0xFFFFFFFF);
+        mPaint.setColor(C_THUMB);
         canvas.drawCircle(thumbX, cy, mThumbR - 1f * mDensity, mPaint);
     }
 

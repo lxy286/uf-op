@@ -17,9 +17,10 @@ public class CouiSwitch extends View {
         void onCheckedChanged(CouiSwitch view, boolean checked);
     }
 
-    private static final int COLOR_TRACK_OFF = 0xFF39393D;
-    private static final int COLOR_TRACK_ON = 0xFF0A84FF;
-    private static final int COLOR_THUMB = 0xFFFFFFFF;
+    /** 由 Theme.load() 按当前深浅色刷值。 */
+    static int C_TRACK_OFF = 0xFF39393D;
+    static int C_TRACK_ON = 0xFF0A84FF;
+    static int COLOR_THUMB = 0xFFFFFFFF;
 
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mRect = new RectF();
@@ -92,7 +93,7 @@ public class CouiSwitch extends View {
         float h = getHeight();
         float r = h / 2f;
 
-        int track = blend(COLOR_TRACK_OFF, COLOR_TRACK_ON, mProgress);
+        int track = blend(C_TRACK_OFF, C_TRACK_ON, mProgress);
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColor(track);
         mRect.set(0f, 0f, w, h);

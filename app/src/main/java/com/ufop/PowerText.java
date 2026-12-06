@@ -439,6 +439,156 @@ final class PowerText implements Runnable {
         }
     }
 
+    /** 广播触发的一次性反射 dump：把胶囊对象里挂着的那条任务队列打出来。 */
+    static void dumpNow() {
+        PowerText cur = sInstance;
+        if (cur != null) {
+            cur.dumpCapsule();
+        }
+    }
+
+    private void dumpCapsule() {
+        try {
+            View cap = mDotAnchor != null ? mDotAnchor : findCapsule(mRoot);
+            if (cap == null) {
+                XposedBridge.log(TAG + " dbg no capsule");
+                return;
+            }
+            View p = cap;
+            for (int i = 0; i < 4 && p != null; i++) {
+                XposedBridge.log(TAG + " dbg view " + p.getClass().getName() + " "
+                        + p.getWidth() + "x" + p.getHeight() + " vis=" + p.getVisibility());
+                if (p instanceof android.view.ViewGroup) {
+                    android.view.ViewGroup g = (android.view.ViewGroup) p;
+                    for (int j = 0; j < g.getChildCount(); j++) {
+                        View c = g.getChildAt(j);
+                        XposedBridge.log(TAG + " dbg  child " + c.getClass().getSimpleName()
+                                + " " + c.getWidth() + "x" + c.getHeight() + " vis=" + c.getVisibility());
+                    }
+                }
+                shallow(cap, 1);
+                shallow(p, 1);
+                android.view.ViewParent vp = p.getParent();
+                p = vp instanceof View ? (View) vp : null;
+            }
+            // 页容器（ViewPager2 / RecyclerView）里才是那条队列
+            ViewGroup root = (ViewGroup) cap;
+            java.util.List<View> all = new java.util.ArrayList<View>();
+            gather(root, all, 0);
+            for (View v : all) {
+                String n = v.getClass().getName();
+                if (n.contains("ViewPager") || n.contains("RecyclerView") || n.contains("CapsuleContainer")) {
+                    XposedBridge.log(TAG + " dbg pager " + n + " " + v.getWidth() + "x" + v.getHeight());
+                    shallow(v, 2);
+                }
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " dbg fail " + t);
+        }
+    }
+
+    private static void gather(View v, java.util.List<View> out, int depth) {
+        if (v == null || depth > 8 || out.size() > 60) {
+            return;
+        }
+        out.add(v);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                gather(g.getChildAt(i), out, depth + 1);
+            }
+        }
+    }
+
+    /** 只打这个类自己声明的字段，跳过 android/androidx 的东西，避免刷屏。 */
+    private void shallow(Object o, int maxDepth) {
+        if (o == null) {
+            return;
+        }
+        String cn = o.getClass().getName();
+        if (cn.startsWith("android.") || cn.startsWith("androidx.") || cn.startsWith("java.")
+                || cn.startsWith("kotlin.")) {
+            return;
+        }
+        java.lang.reflect.Field[] fs = o.getClass().getDeclaredFields();
+        for (java.lang.reflect.Field f : fs) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                continue;
+            }
+            try {
+                f.setAccessible(true);
+                Object v = f.get(o);
+                String s;
+                if (v == null) {
+                    s = "null";
+                } else if (v instanceof java.util.List) {
+                    java.util.List<?> l = (java.util.List<?>) v;
+                    StringBuilder sb = new StringBuilder("List[").append(l.size()).append("]");
+                    for (int i = 0; i < Math.min(l.size(), 4); i++) {
+                        Object e = l.get(i);
+                        sb.append(" <").append(e == null ? "null" : e.getClass().getSimpleName()).append(">");
+                    }
+                    s = sb.toString();
+                } else if (v instanceof View || v instanceof Number || v instanceof Boolean
+                        || v instanceof CharSequence || v instanceof Enum) {
+                    s = v instanceof View ? v.getClass().getSimpleName() : String.valueOf(v);
+                } else {
+                    s = v.getClass().getSimpleName();
+                }
+                XposedBridge.log(TAG + " dbg   " + o.getClass().getSimpleName() + "." + f.getName()
+                        + " = " + s);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void dumpObj(Object o, int depth, int maxDepth, int level) {
+        if (o == null || depth > maxDepth || level > 26) {
+            return;
+        }
+        Class<?> c = o.getClass();
+        int guard = 0;
+        while (c != null && guard++ < 4) {
+            java.lang.reflect.Field[] fs = c.getDeclaredFields();
+            for (java.lang.reflect.Field f : fs) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                    continue;
+                }
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(o);
+                    String pad = "";
+                    for (int i = 0; i < depth; i++) {
+                        pad += ". ";
+                    }
+                    if (v instanceof java.util.List) {
+                        java.util.List<?> l = (java.util.List<?>) v;
+                        StringBuilder sb = new StringBuilder("List[").append(l.size()).append("]");
+                        int n = Math.min(l.size(), 3);
+                        for (int i = 0; i < n; i++) {
+                            Object e = l.get(i);
+                            sb.append(" ").append(e == null ? "null" : e.getClass().getSimpleName());
+                        }
+                        XposedBridge.log(TAG + " dbg " + pad + f.getName() + " = " + sb);
+                        for (int i = 0; i < n; i++) {
+                            dumpObj(l.get(i), depth + 1, maxDepth, level + 1);
+                        }
+                    } else if (v instanceof View || v instanceof Number || v instanceof Boolean
+                            || v instanceof CharSequence) {
+                        XposedBridge.log(TAG + " dbg " + pad + f.getName() + " = "
+                                + (v instanceof View ? v.getClass().getSimpleName() : String.valueOf(v)));
+                    } else if (v != null && !f.getType().isPrimitive()) {
+                        XposedBridge.log(TAG + " dbg " + pad + f.getName() + " : "
+                                + v.getClass().getSimpleName());
+                        dumpObj(v, depth + 1, maxDepth, level + 1);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            c = c.getSuperclass();
+        }
+    }
+
     static void detach(ViewGroup root) {
         PowerText cur = sInstance;
         if (cur != null && (root == null || cur.mRoot == root)) {
