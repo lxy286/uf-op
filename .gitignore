@@ -33,3 +33,4 @@ _work/
 /mc*.db-shm
 
 /_release_notes.md
+/*.json
