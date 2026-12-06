@@ -31,3 +31,5 @@ _work/
 /fixpath.py
 /mc*.db-wal
 /mc*.db-shm
+
+/_release_notes.md
