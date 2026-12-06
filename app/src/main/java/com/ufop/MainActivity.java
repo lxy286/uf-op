@@ -586,7 +586,7 @@ public class MainActivity extends Activity {
                 Theme.s("在流体云胶囊右侧补一个小圆点，凑成小米超级岛那种「一长一圆」的观感。"
                                 + "只在流体云出现时显示，位置在下面「位置微调」里单独拖。",
                         "Draws a round dot to the right of the capsule, like Xiaomi's super island. "
-                                + "Visible only while the capsule is; fine-tune its offset below."),
+                                + "Visible only while the capsule is, with its own offset below."),
                 Config.readDotOn(this), new BoolSink() {
                     @Override
                     public void accept(boolean v) {
